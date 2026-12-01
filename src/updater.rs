@@ -500,7 +500,7 @@ mod tests {
             ),
             (
                 lib.join("mihomo"),
-                "#!/bin/sh\necho 'Mihomo Meta v1.19.32'\n",
+                "#!/bin/sh\necho 'Mihomo Meta v1.19.34'\n",
             ),
         ] {
             fs::write(&path, content).unwrap();
@@ -513,7 +513,7 @@ mod tests {
             "{:x}",
             Sha256::digest(fs::read(lib.join("mihomo")).unwrap())
         );
-        fs::write(lib.join("release.json"), serde_json::to_vec(&serde_json::json!({"app_version":"1.8.0", "mihomo_version":"1.19.32", "architecture":crate::core_manager::asset().unwrap().arch, "mihomo_binary_sha256":hash})).unwrap()).unwrap();
+        fs::write(lib.join("release.json"), serde_json::to_vec(&serde_json::json!({"app_version":"1.8.0", "mihomo_version":"1.19.34", "architecture":crate::core_manager::asset().unwrap().arch, "mihomo_binary_sha256":hash})).unwrap()).unwrap();
         for name in [
             "clash-verge-tui",
             "mihomo",
@@ -575,7 +575,7 @@ mod tests {
         .unwrap();
         assert!(fs::read_to_string(&executable).unwrap().contains("1.8.0"));
         let lib = root.path().join("lib/clash-verge-tui");
-        assert!(lib.join("core/v1.19.32/mihomo").is_file());
+        assert!(lib.join("core/v1.19.34/mihomo").is_file());
         assert!(lib.join("ui/index.html").is_file());
         assert!(lib.join("MIHOMO-LICENSE").is_file());
         assert!(!lib.join("old").exists());

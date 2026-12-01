@@ -386,3 +386,75 @@ fn provider_caches_follow_their_source_instead_of_subscription_order() {
         changed["rule-providers"]["domestic"]["path"]
     );
 }
+
+#[tokio::test]
+async fn delay_command_tests_nested_url_test_groups_and_tolerates_partial_timeout() {
+    let server = Server::new(|req| {
+        if req.path == "/proxies" {
+            (
+                200,
+                json!({
+                    "proxies": {
+                        "PROXY": {"type": "Selector", "all": ["Alpha", "Beta", "DIRECT"], "now": "Alpha"},
+                        "Alpha": {
+                            "type": "URLTest",
+                            "hidden": true,
+                            "all": ["Alpha-Best", "Alpha-Backup"],
+                            "now": "Alpha-Best",
+                            "testUrl": "https://example.invalid/generate_204"
+                        },
+                        "Beta": {
+                            "type": "URLTest",
+                            "hidden": true,
+                            "all": ["Beta-Best"],
+                            "now": "Beta-Best"
+                        },
+                        "Alpha-Best": {"type": "VMess"},
+                        "Alpha-Backup": {"type": "VMess"},
+                        "Beta-Best": {"type": "VMess"},
+                        "DIRECT": {"type": "Direct"}
+                    }
+                })
+                .to_string(),
+            )
+        } else if req.path.starts_with("/group/Beta/delay") {
+            (
+                504,
+                "{\"message\":\"get delay: all proxies timeout\"}".into(),
+            )
+        } else if req.path.starts_with("/group/") && req.path.contains("/delay") {
+            (200, "{\"Alpha-Backup\":25}".into())
+        } else {
+            (404, String::new())
+        }
+    });
+    let client = CoreClient::new(&server.url, "test-secret".into()).unwrap();
+    client
+        .execute(&Command::Delay {
+            group: "PROXY".into(),
+            url: "https://example.invalid/204".into(),
+            timeout: 2000,
+        })
+        .await
+        .unwrap();
+    let paths: Vec<String> = server
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|r| r.path.clone())
+        .collect();
+    let alpha = paths
+        .iter()
+        .position(|p| p.starts_with("/group/Alpha/delay?"))
+        .expect("nested Alpha URLTest group tested");
+    let beta = paths
+        .iter()
+        .position(|p| p.starts_with("/group/Beta/delay?"))
+        .expect("nested Beta URLTest group tested");
+    let proxy = paths
+        .iter()
+        .position(|p| p.starts_with("/group/PROXY/delay?"))
+        .expect("parent PROXY group tested");
+    assert!(alpha < proxy && beta < proxy, "{paths:?}");
+}

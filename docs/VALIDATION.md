@@ -330,3 +330,11 @@
 - 两个公开组合包重新下载后 SHA-256、版本清单、内核与 GeoData 哈希、五份组件许可及静态链接检查通过；发行版安装脚本与仓库一致
 - 公开 x86_64 组合包在临时 HOME 中再次通过实际安装、Mihomo `v1.19.32` 启动、配置权限、退出清理与损坏内核/数据修复；未操作当前用户实际代理或 TUN，未执行真实重启验证
 - 镜像 `/latest-version` 返回 `v1.7.1`，`/install.sh` 的 `release_version` 为 `v1.7.1`
+
+### v1.7.2 本地验证 · 2026-12-01
+
+- 固定内核升级至 Mihomo `v1.19.34`，核对 GitHub Release `x86_64`/`aarch64` 归档与解压二进制双重 SHA-256 并同步 `src/core_manager.rs`、`scripts/package-linux.sh`、`scripts/install.sh`、测试与文档；`x86_64` 二进制通过 `scripts/check-static.sh` 静态链接检查
+- 完整支持外层 `select` 下嵌套隐藏（`hidden: true`）`url-test` 自动优选策略组：隐藏子组不污染顶部标签栏、保留订阅 `all` 顺序、按当前活跃叶子节点解析出站链与有效延迟、底部详情展示全部候选节点实时延迟（支持三语及 `76×24` / `120×40`）、`r` 测速与后台自动测速先并发刷新嵌套自动组并容忍部分子组超时、`c` 支持对高亮的嵌套自动组解除固定
+- `sh -n scripts/install.sh`、14 项安装脚本回归、18 项镜像 Worker 回归、`cargo fmt --check`、`cargo clippy --locked --all-targets -- -D warnings`、`cargo test --locked`（137 项通过）与 `cargo build --locked --release` 通过；另使用本次实际归档单独运行发行包更新器 ignored 测试通过
+- x86_64 musl 静态构建与 `scripts/package-linux.sh` 打包通过，TUI 与内核均通过静态链接检查；临时 HOME 中经实际安装脚本安装 `1.7.2`，Mihomo `v1.19.34` 诊断、离线 GeoSite 校验、私有权限、退出清理、损坏内核/数据修复与快照全部通过；规范化后的嵌套自动优选订阅通过 Mihomo `v1.19.34 -t` 校验
+- 版本同步为 `1.7.2`（Cargo 清单、锁文件与安装脚本）；本次未在本地执行 aarch64 原生构建/运行，远端 CI 与发布结果单独记录

@@ -8,7 +8,7 @@
 
 | 模块 | 真实能力 |
 | --- | --- |
-| 内核与发行 | 默认启动自管 Mihomo v1.19.32；发行包预置内核、`GeoSite.dat`、`geoip.metadb` 与 MetaCubeXD 网页界面，首次启动离线可用；缺失时经项目镜像下载并回退 GitHub，固定哈希校验；Linux x86_64/aarch64 组合包和一键安装 |
+| 内核与发行 | 默认启动自管 Mihomo v1.19.34；发行包预置内核、`GeoSite.dat`、`geoip.metadb` 与 MetaCubeXD 网页界面，首次启动离线可用；缺失时经项目镜像下载并回退 GitHub，固定哈希校验；Linux x86_64/aarch64 组合包和一键安装 |
 | 订阅与增强 | 界面增删改、排序、链接预览导入与自动命名、本地/远程导入、定时更新、用量、YAML/JavaScript、校验和回滚 |
 | 网络 | DNS、端口、LAN、TUN、流量隧道、持久化规则、外部控制器与密钥重启生效 |
 | 系统 | GNOME 手动/PAC 代理、原设置恢复、守卫；systemd 用户服务与 `q` 退出转后台；TUI 密码 + sudo TUN 权限服务、内核重启与崩溃恢复 |

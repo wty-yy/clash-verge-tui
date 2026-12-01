@@ -15,7 +15,7 @@ Clash Verge TUI is a **Linux-only** (x86_64/aarch64) terminal client for a self-
 - **Familiar Clash Verge interface** — the same Home / Proxies / Profiles / Connections / Rules / Logs / Unlock checks / Settings pages
 - **System proxy and TUN** — mixed proxy port plus TUN mode; the first TUN enable asks for the system password inside the TUI
 - **Runs in the background** — quit the TUI and keep the core and system proxy running through a systemd user service, freeing the terminal
-- **Self-managed core** — pinned mihomo v1.19.32 with bundled `GeoSite.dat`, `geoip.metadb`, and the MetaCubeXD Web UI, so the first launch works without GitHub access; static musl builds with no runtime dependencies
+- **Self-managed core** — pinned mihomo v1.19.34 with bundled `GeoSite.dat`, `geoip.metadb`, and the MetaCubeXD Web UI, so the first launch works without GitHub access; static musl builds with no runtime dependencies
 - **Profiles and enhancements** — link import, YAML / JavaScript enhancement chains, scheduled updates
 - **Everyday operations** — live traffic and sessions, rule toggles, latency tests, unlock checks, encrypted backups with WebDAV
 - **Terminal-native** — Simplified Chinese, Traditional Chinese, and English; Vim keys, mouse, dark/light themes, and a layout that stays readable at any zoom level
@@ -27,7 +27,7 @@ Created for personal use with development assistance from ChatGPT. The interface
 ## Install
 
 ```bash
-# Install the latest release to ~/.local/bin with the pinned mihomo v1.19.32
+# Install the latest release to ~/.local/bin with the pinned mihomo v1.19.34
 curl -fsSL https://github.com/wty-yy/clash-verge-tui/releases/latest/download/install.sh | sh
 
 # Use the project Cloudflare mirror (clash-verge-tui.wty-yy.top) when GitHub is unreachable
@@ -82,7 +82,7 @@ Pushing a `v*.*.*` tag makes GitHub Actions build both musl architectures and pu
 ## License and third-party components
 
 - TUI source: [MIT](LICENSE)
-- Bundled core [mihomo](https://github.com/MetaCubeX/mihomo/tree/v1.19.32) v1.19.32: GPL-3.0, full text in [docs/LICENSE-GPL-3.0](docs/LICENSE-GPL-3.0), upstream source recorded in the release manifest
+- Bundled core [mihomo](https://github.com/MetaCubeX/mihomo/tree/v1.19.34) v1.19.34: GPL-3.0, full text in [docs/LICENSE-GPL-3.0](docs/LICENSE-GPL-3.0), upstream source recorded in the release manifest
 - Rust dependencies: MIT / Apache-2.0, key components are [ratatui](https://github.com/ratatui/ratatui), [crossterm](https://github.com/crossterm-rs/crossterm), [tokio](https://github.com/tokio-rs/tokio), [reqwest](https://github.com/seanmonstar/reqwest), and [serde](https://github.com/serde-rs/serde); complete inventory in [third-party licenses](docs/THIRD-PARTY-LICENSES.md)
 - [Clash Verge Rev](https://github.com/clash-verge-rev/clash-verge-rev) is the interface and feature reference (GPL-3.0); the optional JavaScript enhancement runtime [Node.js](https://github.com/nodejs/node/blob/main/LICENSE) uses MIT
 - Static release bundles include the [musl license and copyright notices](docs/LICENSE-MUSL); bundled GeoData comes from [MetaCubeX/meta-rules-dat](https://github.com/MetaCubeX/meta-rules-dat) under GPL-3.0, and the bundled Web UI from [MetaCubeX/metacubexd](https://github.com/MetaCubeX/metacubexd) under MIT

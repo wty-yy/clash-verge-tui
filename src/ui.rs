@@ -1066,12 +1066,17 @@ fn page(f: &mut Frame, app: &mut App, r: Rect, p: Palette) {
             .groups
             .get(app.sub)
             .map(|g| {
+                let current = app
+                    .live
+                    .as_ref()
+                    .map(|live| live.display_target(&g.selected))
+                    .unwrap_or_else(|| g.selected.clone());
                 locale::format(
                     "{} / {}  当前：{}  模式：{}",
                     &[
                         g.name.to_string(),
                         g.kind.to_string(),
-                        g.selected.to_string(),
+                        current,
                         [t("规则"), t("全局"), t("直连")][app.state.mode].to_string(),
                     ],
                 )
@@ -1277,14 +1282,47 @@ fn page(f: &mut Frame, app: &mut App, r: Rect, p: Palette) {
     let detail = rows
         .get(app.selected)
         .map(|r| match app.page {
-            Page::Proxies => locale::format(
-                "{} · {} · {}    Enter 选用此节点",
-                &[
-                    r.cells[1].to_string(),
-                    r.cells[2].to_string(),
-                    r.cells[3].to_string(),
-                ],
-            ),
+            Page::Proxies => {
+                let base = locale::format(
+                    "{} · {} · {}    Enter 选用此节点",
+                    &[
+                        r.cells[1].to_string(),
+                        r.cells[2].to_string(),
+                        r.cells[3].to_string(),
+                    ],
+                );
+                if let Some(candidates) = app.live.as_ref().and_then(|live| {
+                    let node = app.state.nodes.get(r.id)?;
+                    let meta = live.group_meta.get(&node.name)?;
+                    if meta.all.is_empty() {
+                        return None;
+                    }
+                    let items: Vec<String> = meta
+                        .all
+                        .iter()
+                        .map(|member| {
+                            let delay = app
+                                .state
+                                .nodes
+                                .iter()
+                                .find(|n| n.name == *member)
+                                .and_then(|n| n.delay)
+                                .map(|d| format!("{d} ms"))
+                                .unwrap_or_else(|| "—".into());
+                            if meta.selected == *member {
+                                format!("[✓] {member} {delay}")
+                            } else {
+                                format!("{member} {delay}")
+                            }
+                        })
+                        .collect();
+                    Some(locale::format("优选候选：{}", &[items.join(" · ")]))
+                }) {
+                    format!("{base}\n{candidates}")
+                } else {
+                    base
+                }
+            }
             Page::Profiles if app.sub == 0 => {
                 let pr = &app.state.profiles[r.id];
                 locale::format(
@@ -1310,7 +1348,7 @@ fn page(f: &mut Frame, app: &mut App, r: Rect, p: Palette) {
             Paragraph::new(detail)
                 .style(Style::default().fg(p.muted))
                 .wrap(Wrap { trim: false })
-                .block(Block::default().padding(Padding::new(1, 1, 1, 0))),
+                .block(Block::default().padding(Padding::new(1, 1, u16::from(detail_rows > 2), 0))),
             parts[4],
         );
     }

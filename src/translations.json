@@ -479,9 +479,9 @@
     "Core and GeoData",
     "核心與 GeoData"
   ],
-  "固定 mihomo v1.19.32；GeoData 来源与更新偏好": [
-    "Pinned mihomo v1.19.32; GeoData sources and updates",
-    "固定 mihomo v1.19.32；GeoData 來源與更新偏好"
+  "固定 mihomo v1.19.34；GeoData 来源与更新偏好": [
+    "Pinned mihomo v1.19.34; GeoData sources and updates",
+    "固定 mihomo v1.19.34；GeoData 來源與更新偏好"
   ],
   "GeoData 自动更新": [
     "Auto-update GeoData",
@@ -3286,5 +3286,9 @@
   "应用更新由后台任务处理": [
     "Application updates must run in the background worker",
     "應用更新由背景工作處理"
+  ],
+  "优选候选：{}": [
+    "Candidates: {}",
+    "優選候選：{}"
   ]
 }

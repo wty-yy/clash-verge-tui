@@ -470,35 +470,28 @@ impl App {
                     vec!["界面语言".into(), self.state.value("language").into()],
                 ),
             ],
-            Page::Proxies => self
-                .state
-                .nodes
-                .iter()
-                .enumerate()
-                .filter(|(_, n)| {
-                    self.live.as_ref().is_none_or(|live| {
-                        self.state
-                            .groups
-                            .get(self.sub)
-                            .and_then(|g| live.members.get(&g.name))
-                            .is_some_and(|members| members.contains(&n.name))
-                    })
-                })
-                .map(|(i, n)| {
+            Page::Proxies => {
+                let selected_name = self
+                    .state
+                    .groups
+                    .get(self.sub)
+                    .map(|g| g.selected.as_str())
+                    .unwrap_or("");
+                let make_row = |i: usize, n: &Node| {
+                    let display_name = self
+                        .live
+                        .as_ref()
+                        .map(|live| live.display_target(&n.name))
+                        .unwrap_or_else(|| n.name.clone());
                     row(
                         i,
                         vec![
-                            if self
-                                .state
-                                .groups
-                                .get(self.sub)
-                                .is_some_and(|g| g.selected == n.name)
-                            {
+                            if selected_name == n.name {
                                 "[✓]".into()
                             } else {
                                 "[ ]".into()
                             },
-                            n.name.clone(),
+                            display_name,
                             n.protocol.clone(),
                             n.region.clone(),
                             n.delay
@@ -510,8 +503,35 @@ impl App {
                                 }),
                         ],
                     )
-                })
-                .collect(),
+                };
+                if let Some(live) = &self.live {
+                    self.state
+                        .groups
+                        .get(self.sub)
+                        .and_then(|g| live.members.get(&g.name))
+                        .map(|members| {
+                            members
+                                .iter()
+                                .filter_map(|name| {
+                                    self.state
+                                        .nodes
+                                        .iter()
+                                        .enumerate()
+                                        .find(|(_, node)| node.name == *name)
+                                        .map(|(i, node)| make_row(i, node))
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default()
+                } else {
+                    self.state
+                        .nodes
+                        .iter()
+                        .enumerate()
+                        .map(|(i, n)| make_row(i, n))
+                        .collect()
+                }
+            }
             Page::Profiles if self.sub == 0 => self
                 .state
                 .profiles

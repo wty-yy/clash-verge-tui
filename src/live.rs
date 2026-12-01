@@ -7,11 +7,19 @@ use crate::{
 };
 use serde_json::{json, Value};
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     fs,
     path::PathBuf,
     time::Instant,
 };
+
+#[derive(Clone, Debug, Default)]
+pub struct ProxyGroupMeta {
+    pub kind: String,
+    pub selected: String,
+    pub hidden: bool,
+    pub all: Vec<String>,
+}
 
 pub struct ManagedSettings {
     pub controller: String,
@@ -33,6 +41,7 @@ pub struct LiveState {
     pub service_status: String,
     pub config: Value,
     pub members: BTreeMap<String, Vec<String>>,
+    pub group_meta: BTreeMap<String, ProxyGroupMeta>,
     pub connection_ids: Vec<String>,
     pub rule_indices: Vec<usize>,
     pub providers: Vec<Vec<String>>,
@@ -74,6 +83,7 @@ impl LiveState {
             service_status: "检测中".into(),
             config: Value::Null,
             members: BTreeMap::new(),
+            group_meta: BTreeMap::new(),
             connection_ids: vec![],
             rule_indices: vec![],
             providers: vec![],
@@ -93,6 +103,35 @@ impl LiveState {
             backups_remote: false,
             tun_capable,
             reset_proxy_group: false,
+        }
+    }
+    pub fn resolve_chain(&self, start: &str) -> Vec<String> {
+        let mut chain = vec![start.to_string()];
+        let mut visited = BTreeSet::from([start.to_string()]);
+        let mut current = start;
+        for _ in 0..16 {
+            let Some(next) = self
+                .group_meta
+                .get(current)
+                .map(|meta| meta.selected.as_str())
+                .filter(|next| !next.is_empty())
+            else {
+                break;
+            };
+            if !visited.insert(next.to_string()) {
+                break;
+            }
+            chain.push(next.to_string());
+            current = next;
+        }
+        chain
+    }
+    pub fn display_target(&self, name: &str) -> String {
+        let chain = self.resolve_chain(name);
+        if chain.len() > 1 {
+            chain.join(" → ")
+        } else {
+            name.to_string()
         }
     }
 }
@@ -645,34 +684,81 @@ impl App {
         self.state.nodes.clear();
         self.state.groups.clear();
         live.members.clear();
+        live.group_meta.clear();
         if let Some(proxies) = snapshot.proxies["proxies"].as_object() {
+            let mut raw_delays: BTreeMap<String, (bool, Option<u16>)> = BTreeMap::new();
+            let mut all_groups: Vec<(Group, bool)> = Vec::new();
             for (name, proxy) in proxies {
-                let delay = arr(&proxy["history"])
+                let history = arr(&proxy["history"]);
+                let delay = history
                     .last()
                     .and_then(|v| v["delay"].as_u64())
                     .filter(|v| *v > 0)
                     .map(|v| v.min(65535) as u16);
+                raw_delays.insert(name.clone(), (!history.is_empty(), delay));
+                if proxy["all"].is_array() {
+                    let all: Vec<String> = arr(&proxy["all"])
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect();
+                    let kind = s(&proxy["type"]);
+                    let selected = s(&proxy["now"]);
+                    let hidden = proxy["hidden"].as_bool().unwrap_or(false);
+                    live.members.insert(name.clone(), all.clone());
+                    live.group_meta.insert(
+                        name.clone(),
+                        ProxyGroupMeta {
+                            kind: kind.clone(),
+                            selected: selected.clone(),
+                            hidden,
+                            all,
+                        },
+                    );
+                    all_groups.push((
+                        Group {
+                            name: name.clone(),
+                            kind,
+                            selected,
+                        },
+                        hidden,
+                    ));
+                }
+            }
+            let visible: Vec<Group> = all_groups
+                .iter()
+                .filter(|(_, hidden)| !*hidden)
+                .map(|(group, _)| group.clone())
+                .collect();
+            self.state.groups = if visible.is_empty() {
+                all_groups.into_iter().map(|(group, _)| group).collect()
+            } else {
+                visible
+            };
+            for (name, proxy) in proxies {
+                let own = raw_delays.get(name).copied().unwrap_or((false, None));
+                let delay = if live.group_meta.contains_key(name) {
+                    let chain = live.resolve_chain(name);
+                    let leaf = chain.last().map(String::as_str).unwrap_or(name.as_str());
+                    if leaf != name {
+                        let leaf_delay = raw_delays.get(leaf).copied().unwrap_or((false, None));
+                        if leaf_delay.0 {
+                            leaf_delay.1
+                        } else {
+                            own.1
+                        }
+                    } else {
+                        own.1
+                    }
+                } else {
+                    own.1
+                };
                 self.state.nodes.push(Node {
                     name: name.clone(),
                     protocol: s(&proxy["type"]),
                     region: "—".into(),
                     delay,
                 });
-                if proxy["all"].is_array() {
-                    self.state.groups.push(Group {
-                        name: name.clone(),
-                        kind: s(&proxy["type"]),
-                        selected: s(&proxy["now"]),
-                    });
-                    live.members.insert(
-                        name.clone(),
-                        arr(&proxy["all"])
-                            .iter()
-                            .filter_map(Value::as_str)
-                            .map(str::to_string)
-                            .collect(),
-                    );
-                }
             }
         }
         self.state.rules.clear();
@@ -1103,6 +1189,21 @@ impl App {
                 if let Some(g) = self.state.groups.get(self.sub) {
                     if matches!(g.kind.as_str(), "URLTest" | "Fallback") {
                         self.queue_core(Command::Unfix(g.name.clone()));
+                    } else if let Some(target) = self
+                        .selected_id()
+                        .and_then(|id| self.state.nodes.get(id))
+                        .map(|node| node.name.as_str())
+                        .filter(|name| {
+                            self.live
+                                .as_ref()
+                                .and_then(|live| live.group_meta.get(*name))
+                                .is_some_and(|meta| {
+                                    matches!(meta.kind.as_str(), "URLTest" | "Fallback")
+                                })
+                        })
+                        .map(str::to_owned)
+                    {
+                        self.queue_core(Command::Unfix(target));
                     } else {
                         self.status = "此组没有自动选择固定状态".into();
                     }

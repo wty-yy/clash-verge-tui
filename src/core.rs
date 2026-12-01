@@ -1,11 +1,55 @@
 use anyhow::{anyhow, bail, Context, Result};
-use futures_util::StreamExt;
+use futures_util::{future::join_all, StreamExt};
 use reqwest::{Client, Method, Response};
 use serde_json::{json, Value};
-use std::{sync::mpsc, thread, time::Duration};
+use std::{
+    collections::{BTreeSet, VecDeque},
+    sync::mpsc,
+    thread,
+    time::Duration,
+};
 use tokio::sync::{mpsc as async_mpsc, watch};
 use url::Url;
 use zeroize::Zeroize;
+
+fn nested_auto_groups(
+    proxies: &serde_json::Map<String, Value>,
+    root: &str,
+) -> Vec<(String, Option<String>)> {
+    let mut visited = BTreeSet::from([root.to_string()]);
+    let mut queue = VecDeque::from([root.to_string()]);
+    let mut groups = Vec::new();
+    while let Some(current) = queue.pop_front() {
+        let Some(members) = proxies
+            .get(&current)
+            .and_then(|entry| entry["all"].as_array())
+        else {
+            continue;
+        };
+        for member in members.iter().filter_map(Value::as_str) {
+            if !visited.insert(member.to_string()) {
+                continue;
+            }
+            let Some(entry) = proxies.get(member) else {
+                continue;
+            };
+            if entry["all"].is_array() {
+                if matches!(
+                    entry["type"].as_str(),
+                    Some("URLTest" | "Fallback" | "LoadBalance" | "Smart")
+                ) {
+                    let test_url = entry["testUrl"]
+                        .as_str()
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned);
+                    groups.push((member.to_string(), test_url));
+                }
+                queue.push_back(member.to_string());
+            }
+        }
+    }
+    groups
+}
 
 #[derive(Clone)]
 pub struct SecretInput(String);
@@ -301,14 +345,57 @@ impl CoreClient {
                 url,
                 timeout: ms,
             } => {
-                self.request(
-                    Method::GET,
-                    &["group", group, "delay"],
-                    None,
-                    &[("url", url.clone()), ("timeout", ms.to_string())],
-                    Duration::from_millis(u64::from(*ms) + 10000),
-                )
-                .await?;
+                let nested = self
+                    .get(&["proxies"])
+                    .await
+                    .ok()
+                    .and_then(|value| {
+                        value["proxies"]
+                            .as_object()
+                            .map(|proxies| nested_auto_groups(proxies, group))
+                    })
+                    .unwrap_or_default();
+                let mut any_ok = false;
+                let mut last_err = None;
+                if !nested.is_empty() {
+                    let jobs = nested.into_iter().map(|(child, child_url)| {
+                        let test_url = if !url.is_empty() {
+                            url.clone()
+                        } else {
+                            child_url.unwrap_or_default()
+                        };
+                        async move {
+                            self.request(
+                                Method::GET,
+                                &["group", &child, "delay"],
+                                None,
+                                &[("url", test_url), ("timeout", ms.to_string())],
+                                Duration::from_millis(u64::from(*ms) + 10000),
+                            )
+                            .await
+                        }
+                    });
+                    for result in join_all(jobs).await {
+                        match result {
+                            Ok(_) => any_ok = true,
+                            Err(err) => last_err = Some(err),
+                        }
+                    }
+                }
+                match self
+                    .request(
+                        Method::GET,
+                        &["group", group, "delay"],
+                        None,
+                        &[("url", url.clone()), ("timeout", ms.to_string())],
+                        Duration::from_millis(u64::from(*ms) + 10000),
+                    )
+                    .await
+                {
+                    Ok(_) => {}
+                    Err(_) if any_ok => {}
+                    Err(err) => return Err(last_err.unwrap_or(err)),
+                }
             }
             Command::DisableRule { index, disabled } => {
                 self.request(
@@ -457,7 +544,7 @@ impl Worker {
                 if automatic {ticks+=1;if let Some(context)=&workspace{let proxy=crate::platform::SystemProxy::new(context.dir.clone());if let Ok(state)=crate::workspace::load(&context.dir){let prefs=&state.state.preferences;let delay=prefs.get("guard_interval").and_then(|s|s.parse::<u64>().ok()).unwrap_or(30).max(1);if prefs.get("system_proxy").is_some_and(|s|s=="开启") && prefs.get("guard").is_none_or(|s|s=="开启") && guard_at.elapsed()>=Duration::from_secs(delay){let _=proxy.guard().await;guard_at=std::time::Instant::now();}
 if ticks.is_multiple_of(3){let host=prefs.get("proxy_host").map(String::as_str).unwrap_or("127.0.0.1");let port=state.state.overrides.get(serde_yaml_ng::Value::from("mixed-port")).and_then(serde_yaml_ng::Value::as_u64).unwrap_or(context.port as u64) as u16;let status=proxy.status(host,port).await.unwrap_or("不可用".into());let _=events_tx.send(CoreEvent::SystemProxyStatus(status));let service=crate::service::status(&context.dir).await;let _=events_tx.send(CoreEvent::ServiceStatus(service));}}}}
                 if command.is_none(){if let Some(context)=&workspace{if let Ok(Some(index))=crate::workspace::due(&context.dir){command=Some(Command::Workspace(crate::workspace::WorkspaceCommand::Refresh(index)));}}}
-                if automatic {if let Some(context)=&workspace{if let Ok(state)=crate::workspace::load(&context.dir){let prefs=state.state.preferences;let delay=prefs.get("delay_interval").and_then(|s|s.parse::<u64>().ok()).unwrap_or(300).max(30);if prefs.get("auto_delay").is_some_and(|v|v=="开启")&&delay_at.elapsed()>=Duration::from_secs(delay)&&auto_delay.as_ref().is_none_or(|t|t.is_finished()){delay_at=std::time::Instant::now();let api=client.clone();let tx=events_tx.clone();auto_delay=Some(tokio::spawn(async move{if let Ok(value)=api.get(&["proxies"]).await{if let Some(proxies)=value["proxies"].as_object(){for(name,group)in proxies{if group["type"].as_str()==Some("Selector"){let _=api.execute(&Command::Delay{group:name.clone(),url:prefs.get("test_url").cloned().unwrap_or("https://www.gstatic.com/generate_204".into()),timeout:5000}).await;}}}}let _=tx.send(CoreEvent::BackgroundNotice("自动测速已完成".into()));}));}}}}
+                if automatic {if let Some(context)=&workspace{if let Ok(state)=crate::workspace::load(&context.dir){let prefs=state.state.preferences;let delay=prefs.get("delay_interval").and_then(|s|s.parse::<u64>().ok()).unwrap_or(300).max(30);if prefs.get("auto_delay").is_some_and(|v|v=="开启")&&delay_at.elapsed()>=Duration::from_secs(delay)&&auto_delay.as_ref().is_none_or(|t|t.is_finished()){delay_at=std::time::Instant::now();let api=client.clone();let tx=events_tx.clone();auto_delay=Some(tokio::spawn(async move{if let Ok(value)=api.get(&["proxies"]).await{if let Some(proxies)=value["proxies"].as_object(){let has_non_global=proxies.iter().any(|(name,group)|name!="GLOBAL"&&!group["hidden"].as_bool().unwrap_or(false)&&group["type"].as_str()==Some("Selector"));for(name,group)in proxies{if group["type"].as_str()==Some("Selector")&&!group["hidden"].as_bool().unwrap_or(false)&&(!has_non_global||name!="GLOBAL"){let _=api.execute(&Command::Delay{group:name.clone(),url:prefs.get("test_url").cloned().unwrap_or("https://www.gstatic.com/generate_204".into()),timeout:5000}).await;}}}}let _=tx.send(CoreEvent::BackgroundNotice("自动测速已完成".into()));}));}}}}
                 if let Some(command)=command {
                     if let Command::ApplicationUpdate(task)=command {
                         if auto_update.as_ref().is_none_or(|task|task.is_finished()) {

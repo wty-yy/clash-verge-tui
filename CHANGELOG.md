@@ -4,6 +4,12 @@
 
 See the [feature mapping](docs/FEATURES.md) for planned work.
 
+## v1.7.2 · 2026-12-01
+
+1. Update pinned Mihomo to `v1.19.34` with verified x86_64/aarch64 archives and binaries
+2. Support hidden nested `url-test` auto-select proxy groups: keep `hidden: true` groups out of the tab bar, preserve subscription group member order, resolve the active chain (`group → leaf`) and effective leaf latency, and show per-candidate latencies in the Proxies detail bar
+3. Trigger nested `URLTest` / `Fallback` / `LoadBalance` / `Smart` delay checks before parent group delay tests (both manual `r` and scheduled auto-delay) while tolerating partial sub-group timeouts, and allow unfixing a highlighted nested auto-select group with `c`
+
 ## v1.7.1 · 2026-10-29
 
 1. Enable boot autostart by default with a workspace systemd user service and user lingering, preserving explicit opt-outs

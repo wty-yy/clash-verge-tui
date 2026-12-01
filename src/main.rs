@@ -39,7 +39,7 @@ struct Args {
     /// 使用独立演示模式，不启动 mihomo
     #[arg(long, conflicts_with_all=["core","check","import_only","subscriptions_file","daemon","service"])]
     demo: bool,
-    /// 开发兼容选项：导入指定的 v1.19.32 内核到当前工作区
+    /// 开发兼容选项：导入指定的 v1.19.34 内核到当前工作区
     #[arg(long, hide = true)]
     core: Option<PathBuf>,
     /// 订阅清单 JSON 文件：[{"name":"...","url":"..."}]

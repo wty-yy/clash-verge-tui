@@ -766,3 +766,110 @@ fn home_update_mouse_click_and_keyboard_focus_use_the_visible_button() {
         ));
     }
 }
+
+#[test]
+fn hidden_nested_url_test_groups_stay_hidden_resolve_active_leaf_delay_and_render_candidates() {
+    let mut app = app();
+    let mut snap = snapshot();
+    snap.proxies = json!({
+        "proxies": {
+            "GLOBAL": {"type": "Selector", "hidden": false, "all": ["PROXY", "Alpha", "Beta", "DIRECT"], "now": "PROXY"},
+            "PROXY": {"type": "Selector", "hidden": false, "all": ["Beta", "Alpha", "DIRECT"], "now": "Alpha"},
+            "Alpha": {
+                "type": "URLTest",
+                "hidden": true,
+                "all": ["Alpha-Best", "Alpha-Backup", "Alpha-Origin"],
+                "now": "Alpha-Backup",
+                "history": [{"delay": 420}]
+            },
+            "Beta": {
+                "type": "URLTest",
+                "hidden": true,
+                "all": ["Beta-Best", "Beta-Origin"],
+                "now": "Beta-Best",
+                "history": []
+            },
+            "Alpha-Best": {"type": "VMess", "history": [{"delay": 180}]},
+            "Alpha-Backup": {"type": "VMess", "history": [{"delay": 28}]},
+            "Alpha-Origin": {"type": "VMess", "history": []},
+            "Beta-Best": {"type": "VMess", "history": [{"delay": 55}]},
+            "Beta-Origin": {"type": "VMess", "history": [{"delay": 0}]},
+            "DIRECT": {"type": "Direct", "history": []}
+        }
+    });
+    snap.rules = json!({"rules": [{"type": "Match", "payload": "", "proxy": "PROXY"}]});
+    app.handle_core(CoreEvent::Snapshot(Box::new(snap)));
+    app.navigate(Page::Proxies);
+
+    let group_names: Vec<&str> = app.state.groups.iter().map(|g| g.name.as_str()).collect();
+    assert_eq!(group_names, vec!["GLOBAL", "PROXY"]);
+    assert_eq!(app.state.groups[app.sub].name, "PROXY");
+
+    let rows = app.rows();
+    assert_eq!(rows.len(), 3);
+    assert_eq!(app.state.nodes[rows[0].id].name, "Beta");
+    assert_eq!(app.state.nodes[rows[1].id].name, "Alpha");
+    assert_eq!(app.state.nodes[rows[2].id].name, "DIRECT");
+    assert_eq!(rows[0].cells[1], "Beta → Beta-Best");
+    assert_eq!(rows[0].cells[4], "55 ms");
+    assert_eq!(rows[1].cells[1], "Alpha → Alpha-Backup");
+    assert_eq!(rows[1].cells[4], "28 ms");
+
+    app.selected = 0;
+    app.activate();
+    assert!(
+        matches!(app.live.as_ref().unwrap().outbox.last(), Some(Command::Select { group, node }) if group == "PROXY" && node == "Beta")
+    );
+    app.handle_core(CoreEvent::Completed(Ok(())));
+    app.command('c');
+    assert!(
+        matches!(app.live.as_ref().unwrap().outbox.last(), Some(Command::Unfix(group)) if group == "Beta")
+    );
+
+    app.selected = 1;
+    for (width, height) in [(76, 24), (120, 40)] {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal.draw(|frame| ui::draw(frame, &mut app)).unwrap();
+        let buffer = terminal.backend().buffer();
+        let mut text = String::new();
+        for y in 0..height {
+            let mut skip = false;
+            for x in 0..width {
+                if skip {
+                    skip = false;
+                    continue;
+                }
+                let sym = buffer[(x, y)].symbol();
+                if unicode_width::UnicodeWidthStr::width(sym) > 1 {
+                    skip = true;
+                }
+                text.push_str(sym);
+            }
+            text.push('\n');
+        }
+        assert!(
+            text.contains("Alpha → Alpha-Backup"),
+            "{width}x{height}:\n{text}"
+        );
+        assert!(text.contains("优选候选："), "{width}x{height}:\n{text}");
+        assert!(
+            text.contains("[✓] Alpha-Backup 28 ms"),
+            "{width}x{height}:\n{text}"
+        );
+    }
+
+    app.state.settings.insert("language".into(), "en".into());
+    app.sync_language();
+    let mut terminal = Terminal::new(TestBackend::new(120, 40)).unwrap();
+    terminal.draw(|frame| ui::draw(frame, &mut app)).unwrap();
+    let buffer = terminal.backend().buffer();
+    let text: String = (0..40)
+        .map(|y| {
+            (0..120)
+                .map(|x| buffer[(x, y)].symbol())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(text.contains("Candidates:"), "{text}");
+}
