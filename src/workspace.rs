@@ -325,18 +325,28 @@ pub async fn compose(snapshot: &WorkspaceSnapshot, context: &WorkspaceContext) -
         "mode: rule\nproxies: []\nproxy-groups: [{name: Default, type: select, proxies: [DIRECT]}]\nrules: ['MATCH,DIRECT']\n".into()
     };
     let mut config = subscriptions::parse_config(&source)?;
-    for enhancement in snapshot.state.enhancements.iter().filter(|e| e.enabled) {
-        match enhancement.kind.as_str() {
-            "YAML" => {
-                let patch: Value = serde_yaml_ng::from_str(&enhancement.content)
-                    .map_err(|_| anyhow!("YAML 增强格式无效"))?;
-                if !patch.is_mapping() {
-                    bail!("YAML 增强必须为对象");
+    if snapshot
+        .state
+        .preferences
+        .get("enhance")
+        .map(String::as_str)
+        != Some("关闭")
+    {
+        for enhancement in snapshot.state.enhancements.iter().filter(|e| e.enabled) {
+            match enhancement.kind.as_str() {
+                "YAML" => {
+                    let patch: Value = serde_yaml_ng::from_str(&enhancement.content)
+                        .map_err(|_| anyhow!("YAML 增强格式无效"))?;
+                    if !patch.is_mapping() {
+                        bail!("YAML 增强必须为对象");
+                    }
+                    merge(&mut config, lowercase_root(patch));
                 }
-                merge(&mut config, lowercase_root(patch));
+                "JavaScript" => {
+                    config = lowercase_root(script(&config, &enhancement.content).await?)
+                }
+                _ => bail!("未知增强类型"),
             }
-            "JavaScript" => config = lowercase_root(script(&config, &enhancement.content).await?),
-            _ => bail!("未知增强类型"),
         }
     }
     let normal = subscriptions::normalized_config(
@@ -605,7 +615,12 @@ pub async fn execute(
                 system_changed = true;
             }
             snapshot.state.preferences.extend(values);
-            apply = snapshot.state.overrides != old.state.overrides;
+            let enhance_enabled = |prefs: &BTreeMap<String, String>| {
+                prefs.get("enhance").map(String::as_str) != Some("关闭")
+            };
+            let enhance_changed = enhance_enabled(&snapshot.state.preferences)
+                != enhance_enabled(&old.state.preferences);
+            apply = snapshot.state.overrides != old.state.overrides || enhance_changed;
         }
         WorkspaceCommand::EditRule { index, rule } => {
             let config: Value = serde_yaml_ng::from_str(&compose(&snapshot, context).await?)?;
@@ -950,6 +965,22 @@ pub async fn execute(
         }
     }
     Ok(snapshot)
+}
+pub fn has_due(snapshot: &WorkspaceSnapshot) -> bool {
+    let now = timestamp();
+    snapshot.profiles.iter().any(|p| {
+        let Some(schedule) = snapshot
+            .state
+            .schedules
+            .get(&p.file.to_string_lossy().into_owned())
+        else {
+            return false;
+        };
+        !p.url.is_empty()
+            && schedule.interval_minutes > 0
+            && now.saturating_sub(schedule.updated_at.max(schedule.checked_at))
+                >= schedule.interval_minutes.saturating_mul(60)
+    })
 }
 pub fn due(dir: &Path) -> Result<Option<usize>> {
     let _lock = Lock::acquire(dir)?;

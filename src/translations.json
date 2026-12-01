@@ -92,7 +92,7 @@
     "核心"
   ],
   "界面": [
-    "interface",
+    "Interface",
     "介面"
   ],
   "高级": [
@@ -1436,8 +1436,8 @@
     "連線中斷，正在自動重試："
   ],
   "正在重启自管内核…": [
-    "Restarting the managed core…",
-    "正在重新啟動自管核心…"
+    "Restarting managed core…",
+    "正在重啟自管核心…"
   ],
   "权限服务": [
     "permission service",
@@ -1457,7 +1457,7 @@
   ],
   "真实模式 · 仅已接入的网络参数可修改": [
     "Live mode · edit supported network settings",
-    "真真實模式 · 僅已接入的網路引數可修改"
+    "真實模式 · 僅已接入的網路參數可修改"
   ],
   "真实网页可达性检测 · 出口地区参考 · 不确定结果单独标记": [
     "Website reachability · exit region reference · uncertain results marked",
@@ -3290,5 +3290,593 @@
   "优选候选：{}": [
     "Candidates: {}",
     "優選候選：{}"
+  ],
+  "镜像": [
+    "Mirror",
+    "鏡像"
+  ],
+  "LIVE · 处理中": [
+    "LIVE · working",
+    "LIVE · 處理中"
+  ],
+  "LIVE · 正在连接": [
+    "LIVE · connecting",
+    "LIVE · 正在連線"
+  ],
+  "LIVE · 重连中": [
+    "LIVE · reconnecting",
+    "LIVE · 重新連線中"
+  ],
+  "处理中": [
+    "Working",
+    "處理中"
+  ],
+  "正在启动": [
+    "Starting",
+    "正在啟動"
+  ],
+  "连接中断": [
+    "Disconnected",
+    "連線中斷"
+  ],
+  "正在等待 mihomo 控制器就绪…": [
+    "Waiting for mihomo controller to become ready…",
+    "正在等待 mihomo 控制器就緒…"
+  ],
+  "正在尝试重新连接 mihomo…": [
+    "Attempting to reconnect to mihomo…",
+    "正在嘗試重新連線至 mihomo…"
+  ],
+  "内核处理中": [
+    "Core working",
+    "核心處理中"
+  ],
+  "正在连接": [
+    "Connecting",
+    "正在連線"
+  ],
+  "等待重连": [
+    "Reconnecting",
+    "等待重連"
+  ],
+  "导入中": [
+    "Importing",
+    "匯入中"
+  ],
+  "真实模式 · 设置与工作区、内核、系统代理和备份联动": [
+    "Live mode · settings sync with workspace, core, system proxy, and backups",
+    "真實模式 · 設定與工作區、核心、系統代理及備份聯動"
+  ],
+  "  模式 {}  ·  端口 {}  ·  TUN {}": [
+    "  Mode {}  ·  Port {}  ·  TUN {}",
+    "  模式 {}  ·  連接埠 {}  ·  TUN {}"
+  ],
+  "  模式 {}  ·  端口 {}": [
+    "  Mode {}  ·  Port {}",
+    "  模式 {}  ·  連接埠 {}"
+  ],
+  "正在切换节点": [
+    "Switching node",
+    "正在切換節點"
+  ],
+  "正在切换代理模式": [
+    "Switching proxy mode",
+    "正在切換代理模式"
+  ],
+  "正在切换订阅": [
+    "Switching profile",
+    "正在切換訂閱"
+  ],
+  "正在更新订阅": [
+    "Updating profile",
+    "正在更新訂閱"
+  ],
+  "正在保存并应用订阅": [
+    "Saving and applying profile",
+    "正在儲存並套用訂閱"
+  ],
+  "正在删除订阅": [
+    "Deleting profile",
+    "正在刪除訂閱"
+  ],
+  "正在调整订阅顺序": [
+    "Reordering profiles",
+    "正在調整訂閱順序"
+  ],
+  "正在应用配置增强": [
+    "Applying enhancements",
+    "正在套用設定增強"
+  ],
+  "正在重新载入工作区": [
+    "Reloading workspace",
+    "正在重新載入工作區"
+  ],
+  "正在测速": [
+    "Testing delay",
+    "正在測速"
+  ],
+  "正在恢复自动选择": [
+    "Restoring auto-select",
+    "正在恢復自動選擇"
+  ],
+  "正在更新规则状态": [
+    "Updating rule state",
+    "正在更新規則狀態"
+  ],
+  "正在应用规则覆写": [
+    "Applying rule override",
+    "正在套用規則覆寫"
+  ],
+  "正在重置规则覆写": [
+    "Resetting rule overrides",
+    "正在重設規則覆寫"
+  ],
+  "正在关闭连接": [
+    "Closing connection",
+    "正在關閉連線"
+  ],
+  "正在关闭全部连接": [
+    "Closing all connections",
+    "正在關閉全部連線"
+  ],
+  "正在更新规则集合": [
+    "Updating rule provider",
+    "正在更新規則集合"
+  ],
+  "正在更新 GeoData": [
+    "Updating GeoData",
+    "正在更新 GeoData"
+  ],
+  "正在更新网页界面": [
+    "Updating web UI",
+    "正在更新網頁介面"
+  ],
+  "正在更新内核": [
+    "Updating core",
+    "正在更新核心"
+  ],
+  "正在切换系统代理": [
+    "Updating system proxy",
+    "正在切換系統代理"
+  ],
+  "正在应用 TUN 配置": [
+    "Applying TUN config",
+    "正在套用 TUN 設定"
+  ],
+  "正在安装 TUN 权限服务": [
+    "Installing TUN permission service",
+    "正在安裝 TUN 權限服務"
+  ],
+  "正在卸载 TUN 权限服务": [
+    "Uninstalling TUN permission service",
+    "正在解除安裝 TUN 權限服務"
+  ],
+  "正在应用配置更改": [
+    "Applying configuration",
+    "正在套用設定變更"
+  ],
+  "正在更新内核参数": [
+    "Updating core settings",
+    "正在更新核心參數"
+  ],
+  "正在重载 mihomo 配置": [
+    "Reloading mihomo config",
+    "正在重新載入 mihomo 設定"
+  ],
+  "正在重启自管内核": [
+    "Restarting managed core",
+    "正在重啟自管核心"
+  ],
+  "正在读取备份列表": [
+    "Loading backups",
+    "正在讀取備份清單"
+  ],
+  "正在创建备份": [
+    "Creating backup",
+    "正在建立備份"
+  ],
+  "正在恢复备份": [
+    "Restoring backup",
+    "正在還原備份"
+  ],
+  "正在删除备份": [
+    "Deleting backup",
+    "正在刪除備份"
+  ],
+  "正在上传备份": [
+    "Uploading backup",
+    "正在上傳備份"
+  ],
+  "正在检测网页可达性": [
+    "Checking web reachability",
+    "正在檢測網頁可達性"
+  ],
+  "正在打开外部目标": [
+    "Opening external target",
+    "正在開啟外部目標"
+  ],
+  "正在刷新内核状态": [
+    "Refreshing core state",
+    "正在重新整理核心狀態"
+  ],
+  "正在执行 mihomo 操作": [
+    "Running mihomo operation",
+    "正在執行 mihomo 操作"
+  ],
+  "正在切换节点：{target}": [
+    "Switching node: {target}",
+    "正在切換節點：{target}"
+  ],
+  "正在切换代理模式：规则": [
+    "Switching proxy mode: Rules",
+    "正在切換代理模式：規則"
+  ],
+  "正在切换代理模式：全局": [
+    "Switching proxy mode: Global",
+    "正在切換代理模式：全域"
+  ],
+  "正在切换代理模式：直连": [
+    "Switching proxy mode: Direct",
+    "正在切換代理模式：直連"
+  ],
+  "正在切换代理模式：{target}": [
+    "Switching proxy mode: {target}",
+    "正在切換代理模式：{target}"
+  ],
+  "正在切换订阅：{target}": [
+    "Switching profile: {target}",
+    "正在切換訂閱：{target}"
+  ],
+  "正在更新订阅：{target}": [
+    "Updating profile: {target}",
+    "正在更新訂閱：{target}"
+  ],
+  "正在保存并应用订阅：{target}": [
+    "Saving and applying profile: {target}",
+    "正在儲存並套用訂閱：{target}"
+  ],
+  "正在删除订阅：{target}": [
+    "Deleting profile: {target}",
+    "正在刪除訂閱：{target}"
+  ],
+  "正在测速：{group}": [
+    "Testing delay: {group}",
+    "正在測速：{group}"
+  ],
+  "正在恢复自动选择：{group}": [
+    "Restoring auto-select: {group}",
+    "正在恢復自動選擇：{group}"
+  ],
+  "正在更新规则集合：{target}": [
+    "Updating rule provider: {target}",
+    "正在更新規則集合：{target}"
+  ],
+  "正在关闭连接：{target}": [
+    "Closing connection: {target}",
+    "正在關閉連線：{target}"
+  ],
+  "正在应用配置更改：{target}": [
+    "Applying configuration: {target}",
+    "正在套用設定變更：{target}"
+  ],
+  "正在打开外部目标：{target}": [
+    "Opening external target: {target}",
+    "正在開啟外部目標：{target}"
+  ],
+  "正在切换节点…": [
+    "Switching node…",
+    "正在切換節點…"
+  ],
+  "正在切换代理模式…": [
+    "Switching proxy mode…",
+    "正在切換代理模式…"
+  ],
+  "正在切换订阅…": [
+    "Switching profile…",
+    "正在切換訂閱…"
+  ],
+  "正在更新订阅…": [
+    "Updating profile…",
+    "正在更新訂閱…"
+  ],
+  "正在保存并应用订阅…": [
+    "Saving and applying profile…",
+    "正在儲存並套用訂閱…"
+  ],
+  "正在删除订阅…": [
+    "Deleting profile…",
+    "正在刪除訂閱…"
+  ],
+  "正在调整订阅顺序…": [
+    "Reordering profiles…",
+    "正在調整訂閱順序…"
+  ],
+  "正在应用配置增强…": [
+    "Applying enhancements…",
+    "正在套用設定增強…"
+  ],
+  "正在重新载入工作区…": [
+    "Reloading workspace…",
+    "正在重新載入工作區…"
+  ],
+  "正在测速…": [
+    "Testing delay…",
+    "正在測速…"
+  ],
+  "正在恢复自动选择…": [
+    "Restoring auto-select…",
+    "正在恢復自動選擇…"
+  ],
+  "正在更新规则状态…": [
+    "Updating rule state…",
+    "正在更新規則狀態…"
+  ],
+  "正在应用规则覆写…": [
+    "Applying rule override…",
+    "正在套用規則覆寫…"
+  ],
+  "正在重置规则覆写…": [
+    "Resetting rule overrides…",
+    "正在重設規則覆寫…"
+  ],
+  "正在关闭连接…": [
+    "Closing connection…",
+    "正在關閉連線…"
+  ],
+  "正在关闭全部连接…": [
+    "Closing all connections…",
+    "正在關閉全部連線…"
+  ],
+  "正在更新规则集合…": [
+    "Updating rule provider…",
+    "正在更新規則集合…"
+  ],
+  "正在更新 GeoData…": [
+    "Updating GeoData…",
+    "正在更新 GeoData…"
+  ],
+  "正在更新网页界面…": [
+    "Updating web UI…",
+    "正在更新網頁介面…"
+  ],
+  "正在更新内核…": [
+    "Updating core…",
+    "正在更新核心…"
+  ],
+  "正在切换系统代理…": [
+    "Updating system proxy…",
+    "正在切換系統代理…"
+  ],
+  "正在应用 TUN 配置…": [
+    "Applying TUN config…",
+    "正在套用 TUN 設定…"
+  ],
+  "正在安装 TUN 权限服务…": [
+    "Installing TUN permission service…",
+    "正在安裝 TUN 權限服務…"
+  ],
+  "正在卸载 TUN 权限服务…": [
+    "Uninstalling TUN permission service…",
+    "正在解除安裝 TUN 權限服務…"
+  ],
+  "正在应用配置更改…": [
+    "Applying configuration…",
+    "正在套用設定變更…"
+  ],
+  "正在更新内核参数…": [
+    "Updating core settings…",
+    "正在更新核心參數…"
+  ],
+  "正在重载 mihomo 配置…": [
+    "Reloading mihomo config…",
+    "正在重新載入 mihomo 設定…"
+  ],
+  "正在读取备份列表…": [
+    "Loading backups…",
+    "正在讀取備份清單…"
+  ],
+  "正在创建备份…": [
+    "Creating backup…",
+    "正在建立備份…"
+  ],
+  "正在恢复备份…": [
+    "Restoring backup…",
+    "正在還原備份…"
+  ],
+  "正在删除备份…": [
+    "Deleting backup…",
+    "正在刪除備份…"
+  ],
+  "正在上传备份…": [
+    "Uploading backup…",
+    "正在上傳備份…"
+  ],
+  "正在检测网页可达性…": [
+    "Checking web reachability…",
+    "正在檢測網頁可達性…"
+  ],
+  "正在打开外部目标…": [
+    "Opening external target…",
+    "正在開啟外部目標…"
+  ],
+  "正在刷新内核状态…": [
+    "Refreshing core state…",
+    "正在重新整理核心狀態…"
+  ],
+  "已切换节点：{target}": [
+    "Switched node: {target}",
+    "已切換節點：{target}"
+  ],
+  "已切换节点": [
+    "Node switched",
+    "已切換節點"
+  ],
+  "代理模式已切换为 规则": [
+    "Proxy mode switched to Rules",
+    "代理模式已切換為 規則"
+  ],
+  "代理模式已切换为 全局": [
+    "Proxy mode switched to Global",
+    "代理模式已切換為 全域"
+  ],
+  "代理模式已切换为 直连": [
+    "Proxy mode switched to Direct",
+    "代理模式已切換為 直連"
+  ],
+  "代理模式已切换": [
+    "Proxy mode switched",
+    "代理模式已切換"
+  ],
+  "已切换订阅：{target}": [
+    "Switched profile: {target}",
+    "已切換訂閱：{target}"
+  ],
+  "已切换订阅": [
+    "Profile switched",
+    "已切換訂閱"
+  ],
+  "订阅已更新：{target}": [
+    "Profile updated: {target}",
+    "訂閱已更新：{target}"
+  ],
+  "订阅已更新": [
+    "Profile updated",
+    "訂閱已更新"
+  ],
+  "订阅配置已保存并应用": [
+    "Profile saved and applied",
+    "訂閱設定已儲存並套用"
+  ],
+  "订阅已删除": [
+    "Profile deleted",
+    "訂閱已刪除"
+  ],
+  "配置增强已应用": [
+    "Enhancements applied",
+    "設定增強已套用"
+  ],
+  "测速已完成：{group}": [
+    "Delay test finished: {group}",
+    "測速已完成：{group}"
+  ],
+  "测速已完成": [
+    "Delay test finished",
+    "測速已完成"
+  ],
+  "已恢复自动选择：{group}": [
+    "Restored auto-select: {group}",
+    "已恢復自動選擇：{group}"
+  ],
+  "已恢复自动选择": [
+    "Auto-select restored",
+    "已恢復自動選擇"
+  ],
+  "规则状态已更新": [
+    "Rule state updated",
+    "規則狀態已更新"
+  ],
+  "规则覆写已应用": [
+    "Rule override applied",
+    "規則覆寫已套用"
+  ],
+  "规则覆写已重置": [
+    "Rule overrides reset",
+    "規則覆寫已重設"
+  ],
+  "已关闭选中连接": [
+    "Closed selected connection",
+    "已關閉選取連線"
+  ],
+  "已关闭全部连接": [
+    "Closed all connections",
+    "已關閉全部連線"
+  ],
+  "规则集合已更新：{target}": [
+    "Rule provider updated: {target}",
+    "規則集合已更新：{target}"
+  ],
+  "规则集合已更新": [
+    "Rule provider updated",
+    "規則集合已更新"
+  ],
+  "GeoData 已更新": [
+    "GeoData updated",
+    "GeoData 已更新"
+  ],
+  "网页界面已更新": [
+    "Web UI updated",
+    "網頁介面已更新"
+  ],
+  "内核已更新": [
+    "Core updated",
+    "核心已更新"
+  ],
+  "系统代理设置已应用": [
+    "System proxy applied",
+    "系統代理設定已套用"
+  ],
+  "TUN 配置已应用": [
+    "TUN config applied",
+    "TUN 設定已套用"
+  ],
+  "配置更改已应用": [
+    "Configuration applied",
+    "設定變更已套用"
+  ],
+  "mihomo 配置已重载": [
+    "mihomo config reloaded",
+    "mihomo 設定已重新載入"
+  ],
+  "状态已刷新": [
+    "State refreshed",
+    "狀態已重新整理"
+  ],
+  "本地加密快照与 WebDAV 备份恢复": [
+    "Local encrypted snapshots and WebDAV backup/restore",
+    "本地加密快照與 WebDAV 備份還原"
+  ],
+  "查看当前生效的运行配置": [
+    "View the active runtime configuration",
+    "檢視目前生效的執行設定"
+  ],
+  "Clash Verge TUI v{}\nmihomo {}\n控制器：{}\n日志：{}\n状态目录：{}\n\n自管内核工作区：支持订阅、增强链、节点/模式切换、延迟测速、规则/连接管理、TUN、系统代理与加密备份。\nMIT": [
+    "Clash Verge TUI v{}\nmihomo {}\nController: {}\nLogs: {}\nState directory: {}\n\nManaged core workspace: profiles, enhancement chain, node/mode switching, delay tests, rules/connections, TUN, system proxy, and encrypted backups.\nMIT",
+    "Clash Verge TUI v{}\nmihomo {}\n控制器：{}\n日誌：{}\n狀態目錄：{}\n\n自管核心工作區：支援訂閱、增強鏈、節點/模式切換、延遲測速、規則/連線管理、TUN、系統代理與加密備份。\nMIT"
+  ],
+  "真实模式扩展操作\n  c                 取消自动选择固定（代理页）\n  i                 查看订阅详情（订阅页）\n  R                 重载工作区（订阅页）/ 重置规则覆写（规则页）\n  x                 导出日志或诊断信息（日志 / 设置页）\n  u / g / o         检查更新 / 更新 GeoData / 打开界面或目录（设置页）": [
+    "Live mode actions\n  c                 Unfix auto-select (Proxies)\n  i                 Profile details (Profiles)\n  R                 Reload workspace (Profiles) / Reset rule overrides (Rules)\n  x                 Export logs or diagnostics (Logs / Settings)\n  u / g / o         Check updates / Update GeoData / Open UI or dir (Settings)",
+    "真實模式擴展操作\n  c                 取消自動選擇固定（代理頁）\n  i                 檢視訂閱詳情（訂閱頁）\n  R                 重新載入工作區（訂閱頁）/ 重設規則覆寫（規則頁）\n  x                 匯出日誌或診斷資訊（日誌 / 設定頁）\n  u / g / o         檢查更新 / 更新 GeoData / 開啟介面或目錄（設定頁）"
+  ],
+  "添加订阅": [
+    "Add profile",
+    "新增訂閱"
+  ],
+  "检查更新": [
+    "Check for updates",
+    "檢查更新"
+  ],
+  "检查、下载并安装应用新版本": [
+    "Check, download, and install app updates",
+    "檢查、下載並安裝應用程式新版本"
+  ],
+  "Enter 立即更新": [
+    "Enter to update",
+    "Enter 立即更新"
+  ],
+  "Enter 重启生效": [
+    "Enter to restart",
+    "Enter 重啟生效"
+  ],
+  "发现新版本 v{}，按 Enter 立即更新": [
+    "Update v{} available; press Enter to update",
+    "發現新版本 v{}，按 Enter 立即更新"
+  ],
+  "更新失败：{}": [
+    "Update failed: {}",
+    "更新失敗：{}"
+  ],
+  "Clash Verge TUI v{}\n\n当前为演示模式，不执行在线检查或下载应用更新。\n无参数启动后可在此按 Enter 检查并安装新版本。": [
+    "Clash Verge TUI v{}\n\nDemo mode does not check or download application updates.\nLaunch without --demo to check and install official releases here.",
+    "Clash Verge TUI v{}\n\n目前為演示模式，不執行線上檢查或下載應用程式更新。\n無參數啟動後可在此按 Enter 檢查並安裝新版本。"
   ]
 }

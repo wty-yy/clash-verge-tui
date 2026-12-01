@@ -496,7 +496,7 @@ mod tests {
         for (path, content) in [
             (
                 package.join("bin/clash-verge-tui"),
-                "#!/bin/sh\necho 'clash-verge-tui 1.8.0'\n",
+                "#!/bin/sh\necho 'clash-verge-tui 9.0.0'\n",
             ),
             (
                 lib.join("mihomo"),
@@ -513,7 +513,7 @@ mod tests {
             "{:x}",
             Sha256::digest(fs::read(lib.join("mihomo")).unwrap())
         );
-        fs::write(lib.join("release.json"), serde_json::to_vec(&serde_json::json!({"app_version":"1.8.0", "mihomo_version":"1.19.34", "architecture":crate::core_manager::asset().unwrap().arch, "mihomo_binary_sha256":hash})).unwrap()).unwrap();
+        fs::write(lib.join("release.json"), serde_json::to_vec(&serde_json::json!({"app_version":"9.0.0", "mihomo_version":"1.19.34", "architecture":crate::core_manager::asset().unwrap().arch, "mihomo_binary_sha256":hash})).unwrap()).unwrap();
         for name in [
             "clash-verge-tui",
             "mihomo",
@@ -548,7 +548,7 @@ mod tests {
         let body = archive(root.path());
         let executable = old_install(root.path());
         let name = format!(
-            "clash-verge-tui-v1.8.0-linux-{}.tar.gz",
+            "clash-verge-tui-v9.0.0-linux-{}.tar.gz",
             crate::core_manager::asset().unwrap().arch
         );
         let sum = format!("{:x}  {name}\n", Sha256::digest(&body));
@@ -563,7 +563,7 @@ mod tests {
         });
         let (tx, rx) = std::sync::mpsc::channel();
         download_install_to(
-            &Version::new(1, 8, 0),
+            &Version::new(9, 0, 0),
             executable.clone(),
             [
                 format!("{}/mirror", server.url),
@@ -573,7 +573,7 @@ mod tests {
         )
         .await
         .unwrap();
-        assert!(fs::read_to_string(&executable).unwrap().contains("1.8.0"));
+        assert!(fs::read_to_string(&executable).unwrap().contains("9.0.0"));
         let lib = root.path().join("lib/clash-verge-tui");
         assert!(lib.join("core/v1.19.34/mihomo").is_file());
         assert!(lib.join("ui/index.html").is_file());
@@ -591,7 +591,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let executable = old_install(root.path());
         let name = format!(
-            "clash-verge-tui-v1.8.0-linux-{}.tar.gz",
+            "clash-verge-tui-v9.0.0-linux-{}.tar.gz",
             crate::core_manager::asset().unwrap().arch
         );
         let server = Server::new(move |path| {
@@ -603,7 +603,7 @@ mod tests {
         });
         let (tx, _) = std::sync::mpsc::channel();
         let result = download_install_to(
-            &Version::new(1, 8, 0),
+            &Version::new(9, 0, 0),
             executable.clone(),
             [server.url.clone(), server.url.clone()],
             &tx,
@@ -620,7 +620,7 @@ mod tests {
         let executable = old_install(root.path());
         fs::remove_file(&executable).unwrap();
         fs::create_dir(&executable).unwrap();
-        assert!(install(&package, &executable, &Version::new(1, 8, 0)).is_err());
+        assert!(install(&package, &executable, &Version::new(9, 0, 0)).is_err());
         assert!(executable.is_dir());
         assert!(root.path().join("lib/clash-verge-tui/old").is_file());
     }

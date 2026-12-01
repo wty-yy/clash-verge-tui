@@ -4,6 +4,13 @@
 
 See the [feature mapping](docs/FEATURES.md) for planned work.
 
+## v1.8.0 · 2026-12-01
+
+1. Beautify dark and light themes across all 8 pages with semantic palette colors, aligned quick controls, bold 1-line table headers, latency/log/rule/unlock color hierarchy, keycap toolbar styling, right-sized modals, cleaner sidebar header, and fixed `60×18` narrow Home layout
+2. Make the TUI noticeably smoother with input event coalescing, idle/animating adaptive polling, non-blocking background worker tasks (`ImportProfile`, user commands, snapshots, status checks), O(1)-viewport multiline YAML rendering, and stale-snapshot race protection
+3. Add structured animated waiting/switching feedback for mihomo operations across the header pill, waiting banner, group summary, sidebar, status bar, inline target rows, and profile import modal, with full `zh-CN` / `zh-TW` / `en` localization
+4. Add `Check for updates` (`检查更新`) under `Settings → About` with live progress, one-key update/restart, and fix completeness gaps (`enhance` global toggle wiring, live `Profiles → Enhancements` and `Logs` toolbars, narrow `Rules` checkbox column, modal form error routing, human-readable profile timestamps, and keyboard edge cases)
+
 ## v1.7.2 · 2026-12-01
 
 1. Update pinned Mihomo to `v1.19.34` with verified x86_64/aarch64 archives and binaries

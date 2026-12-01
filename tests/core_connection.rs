@@ -458,3 +458,130 @@ async fn delay_command_tests_nested_url_test_groups_and_tolerates_partial_timeou
         .expect("parent PROXY group tested");
     assert!(alpha < proxy && beta < proxy, "{paths:?}");
 }
+
+#[test]
+fn worker_keeps_snapshots_and_profile_imports_non_blocking_during_slow_delay() {
+    let server = Server::new(|req| {
+        if req.path.starts_with("/group/Main/delay") {
+            std::thread::sleep(Duration::from_millis(700));
+            (200, "{\"First\":42}".into())
+        } else if req.path == "/profile.yaml" {
+            (200, YAML.into())
+        } else {
+            (200, response(&req.path).to_string())
+        }
+    });
+    let worker = Worker::spawn(CoreClient::new(&server.url, String::new()).unwrap()).unwrap();
+    // Drain initial startup snapshot.
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline {
+        if matches!(
+            worker
+                .events
+                .recv_timeout(deadline.saturating_duration_since(Instant::now())),
+            Ok(CoreEvent::Snapshot(_))
+        ) {
+            break;
+        }
+    }
+    worker
+        .send(Command::Delay {
+            group: "Main".into(),
+            url: "https://example.invalid/204".into(),
+            timeout: 1000,
+        })
+        .unwrap();
+    worker
+        .send(Command::ImportProfile {
+            request: 99,
+            url: format!("{}/profile.yaml", server.url),
+            proxy: None,
+        })
+        .unwrap();
+    let mut imported_before_complete = false;
+    let mut completed = false;
+    let deadline = Instant::now() + Duration::from_secs(4);
+    while Instant::now() < deadline {
+        match worker
+            .events
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .unwrap()
+        {
+            CoreEvent::ProfileImported { request: 99, .. } => {
+                imported_before_complete = !completed;
+            }
+            CoreEvent::Completed(Ok(())) => {
+                completed = true;
+                break;
+            }
+            _ => {}
+        }
+    }
+    assert!(completed);
+    assert!(
+        imported_before_complete,
+        "ImportProfile should finish without waiting for an in-flight Delay command"
+    );
+}
+
+#[test]
+fn worker_drops_stale_periodic_snapshot_that_finishes_after_mutation() {
+    use std::sync::atomic::AtomicUsize;
+    let selected = Arc::new(AtomicBool::new(false));
+    let version_calls = Arc::new(AtomicUsize::new(0));
+    let selected_srv = selected.clone();
+    let version_srv = version_calls.clone();
+    let server = Server::new(move |req| {
+        if req.method == "PUT" && req.path.starts_with("/proxies/") {
+            selected_srv.store(true, Ordering::SeqCst);
+            (204, String::new())
+        } else if req.path == "/version" {
+            let n = version_srv.fetch_add(1, Ordering::SeqCst);
+            if n == 0 {
+                // Delay the initial periodic snapshot so it finishes after Select completes.
+                std::thread::sleep(Duration::from_millis(450));
+                (200, "{\"version\":\"stale\"}".into())
+            } else {
+                (200, "{\"version\":\"fresh\"}".into())
+            }
+        } else {
+            (200, response(&req.path).to_string())
+        }
+    });
+    let worker = Worker::spawn(CoreClient::new(&server.url, String::new()).unwrap()).unwrap();
+    // Wait briefly until the initial periodic snapshot hits /version.
+    let wait_start = Instant::now();
+    while version_calls.load(Ordering::SeqCst) == 0 && wait_start.elapsed() < Duration::from_secs(2)
+    {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    worker
+        .send(Command::Select {
+            group: "Main".into(),
+            node: "Second".into(),
+        })
+        .unwrap();
+    let mut versions = Vec::new();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let mut completed = false;
+    while Instant::now() < deadline {
+        match worker.events.recv_timeout(Duration::from_millis(150)) {
+            Ok(CoreEvent::Snapshot(snap)) => versions.push(snap.version),
+            Ok(CoreEvent::Completed(Ok(()))) => completed = true,
+            Err(_) if completed && Instant::now() > wait_start + Duration::from_millis(650) => {
+                break;
+            }
+            _ => {}
+        }
+    }
+    assert!(completed);
+    assert!(selected.load(Ordering::SeqCst));
+    assert!(
+        versions.iter().any(|v| v == "fresh"),
+        "expected post-mutation snapshot: {versions:?}"
+    );
+    assert!(
+        !versions.iter().any(|v| v == "stale"),
+        "stale periodic snapshot must not overwrite post-mutation state: {versions:?}"
+    );
+}

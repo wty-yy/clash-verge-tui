@@ -413,3 +413,85 @@ fn rule_and_settings_forms_use_s_without_consuming_text_input() {
         assert!(a.modal.is_none());
     }
 }
+
+#[test]
+fn pending_and_completion_messages_translate_without_mutating_user_targets() {
+    use clash_verge_tui::live::{PendingKind, PendingOp};
+
+    let custom_name = "香港 设置 节点";
+    let cases = [
+        (
+            PendingKind::SelectNode,
+            "正在切换节点",
+            Some(custom_name),
+            None,
+            format!("Switching node: {custom_name}"),
+            format!("Switched node: {custom_name}"),
+        ),
+        (
+            PendingKind::SwitchProfile,
+            "正在切换订阅",
+            Some(custom_name),
+            None,
+            format!("Switching profile: {custom_name}"),
+            format!("Switched profile: {custom_name}"),
+        ),
+        (
+            PendingKind::DelayTest,
+            "正在测速",
+            None,
+            Some(custom_name),
+            format!("Testing delay: {custom_name}"),
+            format!("Delay test finished: {custom_name}"),
+        ),
+        (
+            PendingKind::UpdateProvider,
+            "正在更新规则集合",
+            Some(custom_name),
+            None,
+            format!("Updating rule provider: {custom_name}"),
+            format!("Rule provider updated: {custom_name}"),
+        ),
+    ];
+
+    for (kind, label, target, group, expected_pending_en, expected_done_en) in cases {
+        let mut op = PendingOp::new(kind, label);
+        if let Some(t) = target {
+            op = op.with_target(t);
+        }
+        if let Some(g) = group {
+            op = op.with_group(g);
+        }
+        assert_eq!(op.summary(Language::English), expected_pending_en);
+        let zh_pending = op.summary(Language::SimplifiedChinese);
+        assert_eq!(
+            locale::translate(&zh_pending, Language::English),
+            expected_pending_en
+        );
+        let tw_pending = locale::translate(&zh_pending, Language::TraditionalChinese);
+        assert!(tw_pending.contains(custom_name), "{tw_pending}");
+
+        let zh_done = op.completion_status().unwrap();
+        assert_eq!(
+            locale::translate(&zh_done, Language::English),
+            expected_done_en
+        );
+        let tw_done = locale::translate(&zh_done, Language::TraditionalChinese);
+        assert!(tw_done.contains(custom_name), "{tw_done}");
+    }
+
+    assert_eq!(
+        locale::translate("代理模式已切换为 全局", Language::English),
+        "Proxy mode switched to Global"
+    );
+    assert_eq!(locale::translate("界面", Language::English), "Interface");
+    assert_eq!(locale::translate("镜像", Language::English), "Mirror");
+    assert_eq!(
+        locale::translate("本地加密快照与 WebDAV 备份恢复", Language::English),
+        "Local encrypted snapshots and WebDAV backup/restore"
+    );
+    assert_eq!(
+        locale::translate("查看当前生效的运行配置", Language::English),
+        "View the active runtime configuration"
+    );
+}

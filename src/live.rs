@@ -1,6 +1,7 @@
 use crate::{
     app::{App, Confirm, Field, SaveTarget},
     core::{Command, CoreEvent, LogEvent, Snapshot},
+    locale::{self, Language},
     model::*,
     settings::{self, Kind},
     subscriptions::{self, StoredProfile},
@@ -10,8 +11,221 @@ use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     fs,
     path::PathBuf,
-    time::Instant,
+    time::{Duration, Instant},
 };
+
+pub const SPINNER_FRAMES: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+pub const SPINNER_INTERVAL: Duration = Duration::from_millis(80);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PendingKind {
+    SelectNode,
+    SwitchMode,
+    SwitchProfile,
+    RefreshProfile,
+    ApplyProfile,
+    DeleteProfile,
+    ApplyEnhancement,
+    DelayTest,
+    UnfixGroup,
+    ToggleRule,
+    EditRule,
+    ResetRules,
+    CloseConnection,
+    CloseAllConnections,
+    UpdateProvider,
+    UpdateGeo,
+    UpdateUi,
+    UpgradeCore,
+    SystemProxy,
+    TunConfig,
+    TunService,
+    ApplySettings,
+    ReloadCore,
+    RestartCore,
+    Backup,
+    UnlockDetect,
+    OpenExternal,
+    Refresh,
+    Generic,
+}
+
+#[derive(Clone, Debug)]
+pub struct PendingOp {
+    pub kind: PendingKind,
+    pub label: &'static str,
+    pub target: Option<String>,
+    pub group: Option<String>,
+    pub profile_index: Option<usize>,
+    pub rule_index: Option<usize>,
+    pub started_at: Instant,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingView {
+    pub kind: PendingKind,
+    pub spinner: &'static str,
+    pub label: String,
+    pub target: Option<String>,
+    pub group: Option<String>,
+    pub elapsed_text: String,
+    pub summary: String,
+}
+
+impl PendingOp {
+    pub fn new(kind: PendingKind, label: &'static str) -> Self {
+        Self {
+            kind,
+            label,
+            target: None,
+            group: None,
+            profile_index: None,
+            rule_index: None,
+            started_at: Instant::now(),
+        }
+    }
+    pub fn with_target(mut self, target: impl Into<String>) -> Self {
+        let target = target.into();
+        if !target.is_empty() {
+            self.target = Some(target);
+        }
+        self
+    }
+    pub fn with_group(mut self, group: impl Into<String>) -> Self {
+        let group = group.into();
+        if !group.is_empty() {
+            self.group = Some(group);
+        }
+        self
+    }
+    pub fn with_profile_index(mut self, index: usize) -> Self {
+        self.profile_index = Some(index);
+        self
+    }
+    pub fn with_rule_index(mut self, index: usize) -> Self {
+        self.rule_index = Some(index);
+        self
+    }
+    pub fn elapsed(&self) -> Duration {
+        self.started_at.elapsed()
+    }
+    pub fn elapsed_text(&self) -> String {
+        format!("{:.1}s", self.elapsed().as_secs_f64())
+    }
+    pub fn spinner(&self) -> &'static str {
+        let step = (self.elapsed().as_millis() / SPINNER_INTERVAL.as_millis()) as usize;
+        SPINNER_FRAMES[step % SPINNER_FRAMES.len()]
+    }
+    pub fn summary(&self, language: Language) -> String {
+        let label = locale::translate(self.label, language);
+        let detail = self
+            .target
+            .as_deref()
+            .map(|target| {
+                if self.kind == PendingKind::SwitchMode {
+                    locale::translate(target, language)
+                } else {
+                    target.to_string()
+                }
+            })
+            .or_else(|| self.group.clone());
+        match detail {
+            Some(detail) if !detail.is_empty() => {
+                let sep = if language == Language::English {
+                    ": "
+                } else {
+                    "："
+                };
+                format!("{label}{sep}{detail}")
+            }
+            _ => format!("{label}…"),
+        }
+    }
+    pub fn completion_status(&self) -> Option<String> {
+        let target = self.target.as_deref().filter(|s| !s.is_empty());
+        let group = self.group.as_deref().filter(|s| !s.is_empty());
+        match self.kind {
+            PendingKind::Backup | PendingKind::UnlockDetect | PendingKind::OpenExternal => None,
+            PendingKind::SelectNode => Some(match target {
+                Some(node) => format!("已切换节点：{node}"),
+                None => "已切换节点".into(),
+            }),
+            PendingKind::SwitchMode => Some(match target {
+                Some(mode) => format!("代理模式已切换为 {mode}"),
+                None => "代理模式已切换".into(),
+            }),
+            PendingKind::SwitchProfile => Some(match target {
+                Some(name) => format!("已切换订阅：{name}"),
+                None => "已切换订阅".into(),
+            }),
+            PendingKind::RefreshProfile => Some(match target {
+                Some(name) => format!("订阅已更新：{name}"),
+                None => "订阅已更新".into(),
+            }),
+            PendingKind::ApplyProfile => Some("订阅配置已保存并应用".into()),
+            PendingKind::DeleteProfile => Some("订阅已删除".into()),
+            PendingKind::ApplyEnhancement => Some("配置增强已应用".into()),
+            PendingKind::DelayTest => Some(match group {
+                Some(group) => format!("测速已完成：{group}"),
+                None => "测速已完成".into(),
+            }),
+            PendingKind::UnfixGroup => Some(match group {
+                Some(group) => format!("已恢复自动选择：{group}"),
+                None => "已恢复自动选择".into(),
+            }),
+            PendingKind::ToggleRule => Some("规则状态已更新".into()),
+            PendingKind::EditRule => Some("规则覆写已应用".into()),
+            PendingKind::ResetRules => Some("规则覆写已重置".into()),
+            PendingKind::CloseConnection => Some("已关闭选中连接".into()),
+            PendingKind::CloseAllConnections => Some("已关闭全部连接".into()),
+            PendingKind::UpdateProvider => Some(match target {
+                Some(name) => format!("规则集合已更新：{name}"),
+                None => "规则集合已更新".into(),
+            }),
+            PendingKind::UpdateGeo => Some("GeoData 已更新".into()),
+            PendingKind::UpdateUi => Some("网页界面已更新".into()),
+            PendingKind::UpgradeCore => Some("内核已更新".into()),
+            PendingKind::SystemProxy => Some("系统代理设置已应用".into()),
+            PendingKind::TunConfig => Some("TUN 配置已应用".into()),
+            PendingKind::ApplySettings => Some("配置更改已应用".into()),
+            PendingKind::ReloadCore => Some("mihomo 配置已重载".into()),
+            PendingKind::Refresh => Some("状态已刷新".into()),
+            PendingKind::TunService | PendingKind::RestartCore | PendingKind::Generic => {
+                Some("mihomo 操作已完成".into())
+            }
+        }
+    }
+}
+
+pub fn format_timestamp_utc(secs: u64) -> String {
+    if secs == 0 {
+        return "已下载".into();
+    }
+    let days = (secs / 86_400) as i64;
+    let rem = secs % 86_400;
+    let hour = rem / 3600;
+    let minute = (rem % 3600) / 60;
+    // Howard Hinnant's civil_from_days algorithm (UTC Gregorian calendar).
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = y + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02} UTC")
+}
+
+fn mode_label(mode: &str) -> &'static str {
+    match mode {
+        "global" => "全局",
+        "direct" => "直连",
+        _ => "规则",
+    }
+}
 
 #[derive(Clone, Debug, Default)]
 pub struct ProxyGroupMeta {
@@ -34,6 +248,7 @@ pub struct LiveState {
     /// slow start from a dropped connection that was previously healthy.
     pub ever_connected: bool,
     pub pending: bool,
+    pub pending_op: Option<PendingOp>,
     pub version: String,
     pub error: String,
     pub log_status: String,
@@ -55,12 +270,12 @@ pub struct LiveState {
     pub outbox: Vec<Command>,
     pub profiles: Vec<StoredProfile>,
     pub managed: Option<ManagedSettings>,
-    pub pending_profile: Option<usize>,
     pub workspace: crate::workspace::WorkspaceState,
     pub backups: Vec<crate::backup::BackupMeta>,
     pub backups_remote: bool,
     pub tun_capable: bool,
     reset_proxy_group: bool,
+    preserve_status_on_complete: bool,
 }
 impl LiveState {
     pub fn new(
@@ -76,6 +291,7 @@ impl LiveState {
             connected: false,
             ever_connected: false,
             pending: false,
+            pending_op: None,
             version: String::new(),
             error: String::new(),
             log_status: "日志流连接中".into(),
@@ -97,13 +313,24 @@ impl LiveState {
             outbox: vec![],
             profiles,
             managed,
-            pending_profile: None,
             workspace: crate::workspace::WorkspaceState::default(),
             backups: Vec::new(),
             backups_remote: false,
             tun_capable,
             reset_proxy_group: false,
+            preserve_status_on_complete: false,
         }
+    }
+    pub fn is_pending(&self) -> bool {
+        self.pending || self.pending_op.is_some()
+    }
+    pub fn set_pending(&mut self, op: PendingOp) {
+        self.pending = true;
+        self.pending_op = Some(op);
+    }
+    pub fn clear_pending(&mut self) -> Option<PendingOp> {
+        self.pending = false;
+        self.pending_op.take()
     }
     pub fn resolve_chain(&self, start: &str) -> Vec<String> {
         let mut chain = vec![start.to_string()];
@@ -288,20 +515,29 @@ impl App {
             &serde_json::to_vec_pretty(&values)?,
         )
     }
-    pub fn handle_core(&mut self, event: CoreEvent) {
+    pub fn handle_core(&mut self, event: CoreEvent) -> bool {
         match event {
-            CoreEvent::ApplicationUpdate(event) => self.handle_application_update(event),
-            CoreEvent::Extra(result) => match result {
-                crate::extras::ExtraResult::Detected(items) => {
-                    for (i, item) in items {
-                        if let Some(row) = self.state.unlocks.get_mut(i) {
-                            *row = item;
+            CoreEvent::ApplicationUpdate(event) => {
+                self.handle_application_update(event);
+                true
+            }
+            CoreEvent::Extra(result) => {
+                match result {
+                    crate::extras::ExtraResult::Detected(items) => {
+                        for (i, item) in items {
+                            if let Some(row) = self.state.unlocks.get_mut(i) {
+                                *row = item;
+                            }
                         }
+                        self.status = "检测完成；结果表示网页可达性，地区为出口参考".into();
                     }
-                    self.status = "检测完成；结果表示网页可达性，地区为出口参考".into();
+                    crate::extras::ExtraResult::Opened => self.status = "已请求打开".into(),
                 }
-                crate::extras::ExtraResult::Opened => self.status = "已请求打开".into(),
-            },
+                if let Some(live) = self.live.as_mut() {
+                    live.preserve_status_on_complete = true;
+                }
+                true
+            }
             CoreEvent::Backups(result) => {
                 if let Some(snapshot) = result.restored {
                     self.apply_workspace(snapshot);
@@ -309,21 +545,38 @@ impl App {
                 let live = self.live.as_mut().unwrap();
                 live.backups = result.items;
                 live.backups_remote = result.remote;
+                live.preserve_status_on_complete = true;
                 self.status = result.message;
+                true
             }
-            CoreEvent::ServiceStatus(status) => self.live.as_mut().unwrap().service_status = status,
+            CoreEvent::ServiceStatus(status) => {
+                let live = self.live.as_mut().unwrap();
+                if live.service_status == status {
+                    return false;
+                }
+                live.service_status = status;
+                true
+            }
             CoreEvent::SystemProxyStatus(status) => {
-                self.live.as_mut().unwrap().system_proxy_status = status
+                let live = self.live.as_mut().unwrap();
+                if live.system_proxy_status == status {
+                    return false;
+                }
+                live.system_proxy_status = status;
+                true
             }
             CoreEvent::BackgroundNotice(status) => {
-                if !self.live.as_ref().unwrap().pending {
+                if !self.live.as_ref().unwrap().is_pending() {
                     self.status = status;
+                    return true;
                 }
+                false
             }
             CoreEvent::ProfileImported { request, result } => {
                 if self.profile_import_pending.take() != Some(request) {
-                    return;
+                    return false;
                 }
+                self.profile_import_started = None;
                 let requested_url = self.profile_import_url.take();
                 match result {
                     Ok(imported) => {
@@ -376,9 +629,10 @@ impl App {
                         self.status = "订阅配置导入失败".into();
                     }
                 }
+                true
             }
             CoreEvent::TunServiceInstalled(result) => {
-                self.live.as_mut().unwrap().pending = false;
+                self.live.as_mut().unwrap().clear_pending();
                 match result {
                     Ok(()) => {
                         self.live.as_mut().unwrap().tun_capable = true;
@@ -394,9 +648,10 @@ impl App {
                         self.status = format!("TUN 权限服务安装失败：{error}");
                     }
                 }
+                true
             }
             CoreEvent::TunServiceUninstalled(result) => {
-                self.live.as_mut().unwrap().pending = false;
+                self.live.as_mut().unwrap().clear_pending();
                 match result {
                     Ok(()) => {
                         self.live.as_mut().unwrap().tun_capable = false;
@@ -405,13 +660,21 @@ impl App {
                     }
                     Err(error) => self.status = format!("TUN 权限服务卸载失败：{error}"),
                 }
+                true
             }
-            CoreEvent::Workspace(snapshot) => self.apply_workspace(*snapshot),
+            CoreEvent::Workspace(snapshot) => {
+                self.apply_workspace(*snapshot);
+                true
+            }
             CoreEvent::WorkspaceRestart(snapshot) => {
                 self.apply_workspace(*snapshot);
                 self.restart_after_workspace = true;
+                true
             }
-            CoreEvent::Snapshot(snapshot) => self.apply_snapshot(*snapshot),
+            CoreEvent::Snapshot(snapshot) => {
+                self.apply_snapshot(*snapshot);
+                true
+            }
             CoreEvent::Offline(error) => {
                 let live = self.live.as_mut().unwrap();
                 live.connected = false;
@@ -424,35 +687,31 @@ impl App {
                 } else {
                     "内核初始化中，正在等待控制器就绪…".into()
                 };
+                true
             }
             CoreEvent::Completed(result) => {
                 let live = self.live.as_mut().unwrap();
-                live.pending = false;
-                let profile = live.pending_profile.take();
+                let finished = live.clear_pending();
+                let preserve_status = std::mem::take(&mut live.preserve_status_on_complete);
                 match result {
                     Ok(()) => {
-                        if let Some(index) = profile {
-                            self.state.active_profile = index;
-                            let path = self.data_dir.join("profiles/active.json");
-                            if subscriptions::private_write(&path, index.to_string().as_bytes())
-                                .is_err()
-                            {
-                                self.status = "订阅已应用，但保存当前订阅索引失败".into();
-                                return;
-                            }
-                        }
                         if self.restart_after_workspace {
                             self.restart_after_workspace = false;
                             self.restart_core = true;
                             self.status = "TUN 配置已保存，正在重启自管内核…".into();
                         } else {
                             self.tun_restart_rollback = None;
-                            self.status = if live.connected {
-                                "mihomo 操作已完成"
-                            } else {
-                                "操作已提交；状态刷新失败，正在重连"
+                            if !live.connected {
+                                self.status = "操作已提交；状态刷新失败，正在重连".into();
+                            } else if !preserve_status {
+                                if let Some(message) =
+                                    finished.as_ref().and_then(PendingOp::completion_status)
+                                {
+                                    self.status = message;
+                                } else if finished.is_none() {
+                                    self.status = "mihomo 操作已完成".into();
+                                }
                             }
-                            .into();
                         }
                     }
                     Err(error) => {
@@ -461,6 +720,7 @@ impl App {
                         self.status = format!("操作失败：{error}");
                     }
                 }
+                true
             }
         }
     }
@@ -517,8 +777,8 @@ impl App {
                     used: 0,
                     total: 0,
                     updated: schedule
-                        .map(|s| format!("{}", s.updated_at))
-                        .unwrap_or("已下载".into()),
+                        .map(|s| format_timestamp_utc(s.updated_at))
+                        .unwrap_or_else(|| "已下载".into()),
                     content: String::new(),
                 }
             })
@@ -574,12 +834,19 @@ impl App {
             self.workspace_command(command);
         }
     }
-    pub fn handle_log(&mut self, event: LogEvent) {
+    pub fn handle_log(&mut self, event: LogEvent) -> bool {
         match event {
-            LogEvent::Status(status) => self.live.as_mut().unwrap().log_status = status,
+            LogEvent::Status(status) => {
+                let live = self.live.as_mut().unwrap();
+                if live.log_status == status {
+                    return false;
+                }
+                live.log_status = status;
+                self.page == Page::Logs || self.modal.is_some()
+            }
             LogEvent::Entry { level, message } => {
                 if self.paused {
-                    return;
+                    return false;
                 }
                 let now = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
@@ -598,6 +865,7 @@ impl App {
                 if self.state.logs.len() > 300 {
                     self.state.logs.remove(0);
                 }
+                self.page == Page::Logs
             }
         }
     }
@@ -841,10 +1109,189 @@ impl App {
         self.try_queue_core(command);
     }
 
+    fn pending_op_for(&self, command: &Command) -> Option<PendingOp> {
+        use crate::backup::BackupCommand as B;
+        use crate::extras::ExtraCommand as E;
+        use crate::workspace::WorkspaceCommand as W;
+        match command {
+            Command::ImportProfile { .. }
+            | Command::ApplicationUpdate(_)
+            | Command::PollEvery(_) => None,
+            Command::Select { group, node } => Some(
+                PendingOp::new(PendingKind::SelectNode, "正在切换节点")
+                    .with_group(group)
+                    .with_target(node),
+            ),
+            Command::Mode(mode) => Some(
+                PendingOp::new(PendingKind::SwitchMode, "正在切换代理模式")
+                    .with_target(mode_label(mode)),
+            ),
+            Command::Delay { group, .. } => {
+                Some(PendingOp::new(PendingKind::DelayTest, "正在测速").with_group(group))
+            }
+            Command::Unfix(group) => {
+                Some(PendingOp::new(PendingKind::UnfixGroup, "正在恢复自动选择").with_group(group))
+            }
+            Command::DisableRule { index, .. } => Some(
+                PendingOp::new(PendingKind::ToggleRule, "正在更新规则状态").with_rule_index(*index),
+            ),
+            Command::UpdateProvider(name) => Some(
+                PendingOp::new(PendingKind::UpdateProvider, "正在更新规则集合").with_target(name),
+            ),
+            Command::Close(Some(id)) => {
+                let mut op = PendingOp::new(PendingKind::CloseConnection, "正在关闭连接");
+                if let Some(host) = self.live.as_ref().and_then(|live| {
+                    live.connection_ids
+                        .iter()
+                        .position(|cid| cid == id)
+                        .and_then(|idx| self.state.connections.get(idx))
+                        .map(|c| c.host.clone())
+                }) {
+                    op = op.with_target(host);
+                }
+                Some(op)
+            }
+            Command::Close(None) => Some(PendingOp::new(
+                PendingKind::CloseAllConnections,
+                "正在关闭全部连接",
+            )),
+            Command::Upgrade { kind, .. } => Some(match kind.as_str() {
+                "geo" => PendingOp::new(PendingKind::UpdateGeo, "正在更新 GeoData"),
+                "ui" => PendingOp::new(PendingKind::UpdateUi, "正在更新网页界面"),
+                _ => PendingOp::new(PendingKind::UpgradeCore, "正在更新内核"),
+            }),
+            Command::Patch(_) => Some(PendingOp::new(
+                PendingKind::ApplySettings,
+                "正在更新内核参数",
+            )),
+            Command::Reload(_) => Some(PendingOp::new(
+                PendingKind::ReloadCore,
+                "正在重载 mihomo 配置",
+            )),
+            Command::Refresh => Some(PendingOp::new(PendingKind::Refresh, "正在刷新内核状态")),
+            Command::InstallTunService { .. } => Some(PendingOp::new(
+                PendingKind::TunService,
+                "正在安装 TUN 权限服务",
+            )),
+            Command::UninstallTunService { .. } => Some(PendingOp::new(
+                PendingKind::TunService,
+                "正在卸载 TUN 权限服务",
+            )),
+            Command::Backup(cmd) => Some(match cmd {
+                B::List { .. } => PendingOp::new(PendingKind::Backup, "正在读取备份列表"),
+                B::Create => PendingOp::new(PendingKind::Backup, "正在创建备份"),
+                B::Restore { file, .. } => {
+                    PendingOp::new(PendingKind::Backup, "正在恢复备份").with_target(file)
+                }
+                B::Delete { file, .. } => {
+                    PendingOp::new(PendingKind::Backup, "正在删除备份").with_target(file)
+                }
+                B::Upload(file) => {
+                    PendingOp::new(PendingKind::Backup, "正在上传备份").with_target(file)
+                }
+            }),
+            Command::Extra(cmd) => Some(match cmd {
+                E::Detect { indices, .. } => {
+                    let mut op = PendingOp::new(PendingKind::UnlockDetect, "正在检测网页可达性");
+                    if indices.len() == 1 {
+                        if let Some(item) = self.state.unlocks.get(indices[0]) {
+                            op = op.with_target(&item.name);
+                        }
+                    }
+                    op
+                }
+                E::Open(_) => PendingOp::new(PendingKind::OpenExternal, "正在打开外部目标"),
+            }),
+            Command::Workspace(ws) => Some(match ws {
+                W::Select(index) => {
+                    let mut op = PendingOp::new(PendingKind::SwitchProfile, "正在切换订阅")
+                        .with_profile_index(*index);
+                    if let Some(p) = self.state.profiles.get(*index) {
+                        op = op.with_target(&p.name);
+                    }
+                    op
+                }
+                W::Refresh(index) => {
+                    let mut op = PendingOp::new(PendingKind::RefreshProfile, "正在更新订阅")
+                        .with_profile_index(*index);
+                    if let Some(p) = self.state.profiles.get(*index) {
+                        op = op.with_target(&p.name);
+                    }
+                    op
+                }
+                W::PutProfile { index, name, .. } => {
+                    let mut op = PendingOp::new(PendingKind::ApplyProfile, "正在保存并应用订阅")
+                        .with_target(name);
+                    if let Some(idx) = index {
+                        op = op.with_profile_index(*idx);
+                    }
+                    op
+                }
+                W::Delete(index) => {
+                    let mut op = PendingOp::new(PendingKind::DeleteProfile, "正在删除订阅")
+                        .with_profile_index(*index);
+                    if let Some(p) = self.state.profiles.get(*index) {
+                        op = op.with_target(&p.name);
+                    }
+                    op
+                }
+                W::Move { .. } => PendingOp::new(PendingKind::ApplyProfile, "正在调整订阅顺序"),
+                W::PutEnhancement { item, .. } => {
+                    PendingOp::new(PendingKind::ApplyEnhancement, "正在应用配置增强")
+                        .with_target(&item.name)
+                }
+                W::ToggleEnhancement(index) | W::DeleteEnhancement(index) => {
+                    let mut op = PendingOp::new(PendingKind::ApplyEnhancement, "正在应用配置增强");
+                    if let Some(e) = self.state.enhancements.get(*index) {
+                        op = op.with_target(&e.name);
+                    }
+                    op
+                }
+                W::MoveEnhancement { .. } => {
+                    PendingOp::new(PendingKind::ApplyEnhancement, "正在应用配置增强")
+                }
+                W::EditRule { .. } => PendingOp::new(PendingKind::EditRule, "正在应用规则覆写"),
+                W::ResetRules => PendingOp::new(PendingKind::ResetRules, "正在重置规则覆写"),
+                W::Read => PendingOp::new(PendingKind::Refresh, "正在重新载入工作区"),
+                W::Restore { .. } => PendingOp::new(PendingKind::Backup, "正在恢复备份"),
+                W::Settings(values) => {
+                    if values.len() == 1 {
+                        if let Some(mode) = values.get("mode") {
+                            PendingOp::new(PendingKind::SwitchMode, "正在切换代理模式")
+                                .with_target(mode_label(mode))
+                        } else if let Some(port) = values.get("mixed_port") {
+                            PendingOp::new(PendingKind::ApplySettings, "正在应用配置更改")
+                                .with_target(format!("mixed-port {port}"))
+                        } else if values.contains_key("system_proxy") {
+                            PendingOp::new(PendingKind::SystemProxy, "正在切换系统代理")
+                        } else if values
+                            .keys()
+                            .any(|k| crate::network::TUN_SETTING_KEYS.contains(&k.as_str()))
+                        {
+                            PendingOp::new(PendingKind::TunConfig, "正在应用 TUN 配置")
+                        } else {
+                            PendingOp::new(PendingKind::ApplySettings, "正在应用配置更改")
+                        }
+                    } else if values
+                        .keys()
+                        .any(|k| crate::network::TUN_SETTING_KEYS.contains(&k.as_str()))
+                    {
+                        PendingOp::new(PendingKind::TunConfig, "正在应用 TUN 配置")
+                    } else if values.contains_key("system_proxy") {
+                        PendingOp::new(PendingKind::SystemProxy, "正在切换系统代理")
+                    } else {
+                        PendingOp::new(PendingKind::ApplySettings, "正在应用配置更改")
+                    }
+                }
+            }),
+        }
+    }
+
     fn try_queue_core(&mut self, command: Command) -> bool {
-        let live = self.live.as_mut().unwrap();
         let local_settings = matches!(&command,Command::Workspace(crate::workspace::WorkspaceCommand::Settings(values)) if values.keys().all(|k|["service","auto_launch","start_script","silent"].contains(&k.as_str())));
-        if !live.connected
+        let importing = matches!(&command, Command::ImportProfile { .. });
+        let connected = self.live.as_ref().unwrap().connected;
+        if !connected
             && !local_settings
             && !matches!(
                 &command,
@@ -859,21 +1306,23 @@ impl App {
             self.status = "内核尚未连接，等待重连后再操作".into();
             return false;
         }
-        let importing = matches!(&command, Command::ImportProfile { .. });
-        if live.pending && !importing {
+        if self.live.as_ref().unwrap().is_pending() && !importing {
             self.status = "上一个内核操作尚未完成".into();
             return false;
         }
-        if !importing {
-            live.pending = true;
+        let pending_op = (!importing).then(|| {
+            self.pending_op_for(&command)
+                .unwrap_or_else(|| PendingOp::new(PendingKind::Generic, "正在执行 mihomo 操作"))
+        });
+        let live = self.live.as_mut().unwrap();
+        if let Some(op) = pending_op {
+            self.status = op.summary(Language::SimplifiedChinese);
+            live.preserve_status_on_complete = false;
+            live.set_pending(op);
+        } else {
+            self.status = "正在下载并校验订阅配置…".into();
         }
         live.outbox.push(command);
-        self.status = if importing {
-            "正在下载并校验订阅配置…"
-        } else {
-            "正在执行 mihomo 操作…"
-        }
-        .into();
         true
     }
 
@@ -926,6 +1375,7 @@ impl App {
             proxy: (!proxy.is_empty()).then_some(proxy),
         }) {
             self.profile_import_pending = Some(request);
+            self.profile_import_started = Some(Instant::now());
             self.profile_import_url = Some(url);
             if let Some(crate::app::Modal::Form { error, .. }) = &mut self.modal {
                 *error = "正在下载并校验订阅配置…".into();
@@ -1109,9 +1559,10 @@ impl App {
                         self.form("内核网络参数", fields, SaveTarget::Settings(id));
                     }
                     "运行配置" => self.runtime_live(),
+                    "检查更新" => self.update_application(),
                     "关于 Clash Verge TUI" | "诊断与目录" => {
                         let live = self.live.as_ref().unwrap();
-                        self.detail(section.name,format!("Clash Verge TUI v{}\nmihomo {}\n控制器：{}\n日志：{}\n状态目录：{}\n\n节点切换、模式、测速、连接关闭和规则启停已接入。\nMIT",env!("CARGO_PKG_VERSION"),live.version,live.endpoint,live.log_status,self.data_dir.display()));
+                        self.detail(section.name,format!("Clash Verge TUI v{}\nmihomo {}\n控制器：{}\n日志：{}\n状态目录：{}\n\n自管内核工作区：支持订阅、增强链、节点/模式切换、延迟测速、规则/连接管理、TUN、系统代理与加密备份。\nMIT",env!("CARGO_PKG_VERSION"),live.version,live.endpoint,live.log_status,self.data_dir.display()));
                     }
                     "桌面功能映射"=>self.detail("终端适配","托盘快捷操作对应首页控制；后台自启不打开窗口。\n字体、窗口装饰、桌面热键由终端和桌面环境管理。\n本客户端面向 Linux，支持简体中文、繁體中文与 English。"),
                     _=>self.detail(section.name,"此设置需要应用自管工作区，重启后再试。"),
@@ -1524,13 +1975,24 @@ impl App {
         let live = self.live.as_ref().unwrap();
         let remote = live.backups_remote;
         let length = live.backups.len();
+        let vim = self.state.value("vim") == "开启";
         match key {
             crossterm::event::KeyCode::Up => {
                 self.modal = Some(crate::app::Modal::Backups {
                     selected: selected.saturating_sub(1),
                 })
             }
+            crossterm::event::KeyCode::Char('k') if vim => {
+                self.modal = Some(crate::app::Modal::Backups {
+                    selected: selected.saturating_sub(1),
+                })
+            }
             crossterm::event::KeyCode::Down => {
+                self.modal = Some(crate::app::Modal::Backups {
+                    selected: (selected + 1).min(length.saturating_sub(1)),
+                })
+            }
+            crossterm::event::KeyCode::Char('j') if vim => {
                 self.modal = Some(crate::app::Modal::Backups {
                     selected: (selected + 1).min(length.saturating_sub(1)),
                 })
@@ -1667,9 +2129,9 @@ impl App {
             UI_KEYS.contains(&f.key.as_str())
                 || ["service", "auto_launch", "start_script", "silent"].contains(&f.key.as_str())
         });
-        if !offline_safe && (live.pending || !live.connected) {
+        if !offline_safe && (live.is_pending() || !live.connected) {
             if let Some(crate::app::Modal::Form { error, .. }) = &mut self.modal {
-                *error = if live.pending {
+                *error = if live.is_pending() {
                     "上一项操作尚未完成，请稍后使用保存按钮重试"
                 } else {
                     "内核未连接，输入已保留"
@@ -1693,6 +2155,9 @@ impl App {
                     match fs::read_to_string(get("local_file")) {
                         Ok(s) if s.len() <= 8 * 1024 * 1024 => s,
                         _ => {
+                            if let Some(crate::app::Modal::Form { error, .. }) = &mut self.modal {
+                                *error = "本地文件读取失败或超过 8 MiB".into();
+                            }
                             self.status = "本地文件读取失败或超过 8 MiB".into();
                             return;
                         }
@@ -1706,6 +2171,9 @@ impl App {
                     None
                 };
                 if get("url").is_empty() && content.is_none() {
+                    if let Some(crate::app::Modal::Form { error, .. }) = &mut self.modal {
+                        *error = "本地配置需要 YAML 内容或文件路径".into();
+                    }
                     self.status = "本地配置需要 YAML 内容或文件路径".into();
                     return;
                 }
@@ -1898,6 +2366,7 @@ impl App {
         }
         if let Some(live) = &mut self.live {
             self.application_update.phase = crate::updater::Phase::Checking;
+            self.status = "正在检查更新…".into();
             live.outbox
                 .push(Command::ApplicationUpdate(crate::updater::Command::Check));
         } else {
@@ -1937,6 +2406,7 @@ impl App {
                 Ok(Some(version))
                     if version > semver::Version::parse(env!("CARGO_PKG_VERSION")).unwrap() =>
                 {
+                    self.status = format!("发现新版本 v{version}，按 Enter 立即更新");
                     self.application_update.latest = Some(version);
                     self.application_update.phase = Phase::Available;
                 }
@@ -1945,13 +2415,22 @@ impl App {
                     self.application_update.phase = Phase::Idle;
                     self.status = "当前已是最新版本".into();
                 }
-                Err(error) => self.application_update.phase = Phase::Failed(error),
+                Err(error) => {
+                    self.status = format!("更新失败：{error}");
+                    self.application_update.phase = Phase::Failed(error);
+                }
             },
             Event::Progress(phase) => self.application_update.phase = phase,
             Event::Finished(result) => {
                 self.application_update.phase = match result {
-                    Ok(path) => Phase::Installed(path),
-                    Err(error) => Phase::Failed(error),
+                    Ok(path) => {
+                        self.status = "已安装更新，请重启生效".into();
+                        Phase::Installed(path)
+                    }
+                    Err(error) => {
+                        self.status = format!("更新失败：{error}");
+                        Phase::Failed(error)
+                    }
                 };
             }
         }
@@ -1983,5 +2462,164 @@ impl App {
         rule_group
             .or_else(|| groups.iter().position(|group| group.name != "GLOBAL"))
             .unwrap_or(0)
+    }
+}
+
+#[cfg(test)]
+mod pending_tests {
+    use super::*;
+
+    fn live_app() -> App {
+        let mut app = App::new_live(
+            PathBuf::from("/tmp/pending-fixture"),
+            "http://127.0.0.1:9090".into(),
+            vec![],
+            0,
+            None,
+        )
+        .unwrap();
+        let snap = Snapshot {
+            version: "v1.19.34".into(),
+            config: json!({"mode":"rule","mixed-port":7890,"log-level":"info"}),
+            proxies: json!({"proxies":{
+                "Main":{"type":"Selector","all":["JP-01","SG-01"],"now":"JP-01"},
+                "JP-01":{"type":"Shadowsocks","history":[{"delay":42}]},
+                "SG-01":{"type":"Shadowsocks","history":[{"delay":65}]}
+            }}),
+            rules: json!({"rules":[{"index":5,"type":"DOMAIN-SUFFIX","payload":"example.com","proxy":"Main"}]}),
+            providers: json!({"providers":{"geo":{"behavior":"domain","ruleCount":10,"vehicleType":"HTTP","updatedAt":"now"}}}),
+            connections: json!({"downloadTotal":0,"uploadTotal":0,"connections":[]}),
+        };
+        app.handle_core(CoreEvent::Snapshot(Box::new(snap)));
+        app
+    }
+
+    #[test]
+    fn utc_timestamp_formatter_handles_zero_and_calendar_dates() {
+        assert_eq!(format_timestamp_utc(0), "已下载");
+        assert_eq!(format_timestamp_utc(86_400), "1970-01-02 00:00 UTC");
+        assert_eq!(format_timestamp_utc(951_827_640), "2000-02-29 12:34 UTC");
+        assert_eq!(format_timestamp_utc(1_709_251_200), "2024-03-01 00:00 UTC");
+    }
+
+    #[test]
+    fn pending_view_and_inline_busy_helpers_track_operations_and_completion() {
+        let mut app = live_app();
+        assert!(!app.is_animating());
+        assert!(app.pending_view().is_none());
+
+        app.queue_core(Command::Select {
+            group: "Main".into(),
+            node: "SG-01".into(),
+        });
+        assert!(app.is_animating());
+        assert!(app.is_node_switching("Main", "SG-01"));
+        assert!(!app.is_node_switching("Main", "JP-01"));
+        let view = app.pending_view().unwrap();
+        assert_eq!(view.kind, PendingKind::SelectNode);
+        assert_eq!(view.spinner, SPINNER_FRAMES[0]);
+        assert!(view.summary.contains("SG-01"));
+
+        app.handle_core(CoreEvent::Completed(Ok(())));
+        assert!(!app.is_animating());
+        assert!(app.pending_view().is_none());
+        assert!(app.status.contains("SG-01"));
+
+        app.queue_core(Command::Delay {
+            group: "Main".into(),
+            url: "https://example.com".into(),
+            timeout: 3000,
+        });
+        assert!(app.is_group_busy("Main"));
+        app.handle_core(CoreEvent::Completed(Ok(())));
+        assert!(!app.is_group_busy("Main"));
+
+        app.queue_core(Command::DisableRule {
+            index: 5,
+            disabled: true,
+        });
+        assert!(app.is_rule_busy(0));
+        app.handle_core(CoreEvent::Completed(Ok(())));
+        assert!(!app.is_rule_busy(0));
+
+        app.queue_core(Command::UpdateProvider("geo".into()));
+        assert!(app.is_provider_busy("geo"));
+        app.handle_core(CoreEvent::Completed(Ok(())));
+
+        // Legacy fallback when tests set live.pending = true directly.
+        app.live.as_mut().unwrap().pending = true;
+        assert!(app.is_animating());
+        assert_eq!(app.pending_view().unwrap().kind, PendingKind::Generic);
+        app.live.as_mut().unwrap().pending = false;
+
+        // RestartCore priority.
+        app.restart_core = true;
+        assert!(app.is_animating());
+        assert!(app.is_home_row_busy(1));
+        assert_eq!(app.pending_view().unwrap().kind, PendingKind::RestartCore);
+        app.restart_core = false;
+    }
+
+    #[test]
+    fn completed_event_preserves_extra_and_backup_status_messages() {
+        let mut app = live_app();
+        app.queue_core(Command::Extra(crate::extras::ExtraCommand::Open(
+            "https://example.com".into(),
+        )));
+        app.handle_core(CoreEvent::Extra(crate::extras::ExtraResult::Opened));
+        app.handle_core(CoreEvent::Completed(Ok(())));
+        assert_eq!(app.status, "已请求打开");
+
+        app.queue_core(Command::Backup(crate::backup::BackupCommand::Create));
+        app.handle_core(CoreEvent::Backups(crate::backup::BackupResult {
+            items: vec![],
+            remote: false,
+            restored: None,
+            message: "备份已创建：backup-1.cvt".into(),
+        }));
+        app.handle_core(CoreEvent::Completed(Ok(())));
+        assert_eq!(app.status, "备份已创建：backup-1.cvt");
+    }
+
+    #[test]
+    fn hidden_logs_and_unchanged_status_do_not_request_redraw() {
+        let mut app = live_app();
+        assert_eq!(app.page, Page::Home);
+        assert!(!app.handle_log(LogEvent::Entry {
+            level: "DEBUG".into(),
+            message: "bg log".into(),
+        }));
+        app.navigate(Page::Logs);
+        assert!(app.handle_log(LogEvent::Entry {
+            level: "INFO".into(),
+            message: "visible log".into(),
+        }));
+        app.paused = true;
+        assert!(!app.handle_log(LogEvent::Entry {
+            level: "INFO".into(),
+            message: "paused log".into(),
+        }));
+        assert!(app.handle_core(CoreEvent::ServiceStatus("active".into())));
+        assert!(!app.handle_core(CoreEvent::ServiceStatus("active".into())));
+        assert!(app.handle_core(CoreEvent::SystemProxyStatus("开启".into())));
+        assert!(!app.handle_core(CoreEvent::SystemProxyStatus("开启".into())));
+    }
+
+    #[test]
+    fn save_live_form_routes_profile_file_errors_into_modal_error() {
+        let mut app = live_app();
+        let fields = vec![
+            Field::new("url", "订阅文件链接", "", Kind::Text),
+            Field::new("content", "订阅配置 YAML", "", Kind::Multiline),
+            Field::new("name", "名称", "Local", Kind::Text),
+            Field::new("interval", "更新间隔", "0", Kind::Number),
+            Field::new("local_file", "本地文件", "", Kind::Text),
+        ];
+        app.form("添加订阅", fields.clone(), SaveTarget::Profile(None));
+        app.save_live_form(&fields, &SaveTarget::Profile(None));
+        assert!(matches!(
+            &app.modal,
+            Some(crate::app::Modal::Form { error, .. }) if error.contains("YAML")
+        ));
     }
 }

@@ -1009,11 +1009,11 @@ fn home_update_buttons_and_download_progress_fit_all_supported_sizes() {
             let mut a = app();
             a.state.settings.insert("language".into(), language.into());
             a.sync_language();
-            a.application_update.latest = Some(semver::Version::new(1, 8, 0));
+            a.application_update.latest = Some(semver::Version::new(9, 0, 0));
             a.application_update.phase = Phase::Available;
             let view = render(&mut a, width, height);
             assert!(
-                view.contains("1.8.0"),
+                view.contains("9.0.0"),
                 "{language} {width}x{height}\n{view}"
             );
             let button = a

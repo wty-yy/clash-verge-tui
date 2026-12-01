@@ -450,3 +450,63 @@ async fn importing_the_first_profile_and_selecting_profiles_apply_rule_mode() {
     assert_eq!(selected.state.overrides["mode"], "rule");
     assert_eq!(selected.state.preferences["mode"], "rule");
 }
+
+#[tokio::test]
+async fn global_enhance_toggle_skips_enhancements_and_triggers_reload() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = context(dir.path());
+    workspace::initialize(dir.path()).unwrap();
+    let server =
+        support::Server::new(|request| (200, support::response(&request.path).to_string()));
+    let client = CoreClient::new(&server.url, String::new()).unwrap();
+    workspace::execute(&ctx, &client, local(None, "base"))
+        .await
+        .unwrap();
+    let enhanced = workspace::execute(
+        &ctx,
+        &client,
+        W::PutEnhancement {
+            index: None,
+            item: Enhancement {
+                name: "set-debug".into(),
+                kind: "YAML".into(),
+                content: "log-level: debug\n".into(),
+                enabled: true,
+            },
+        },
+    )
+    .await
+    .unwrap();
+    let yaml_on = workspace::compose(&enhanced, &ctx).await.unwrap();
+    assert!(yaml_on.contains("log-level: debug"));
+
+    server.requests.lock().unwrap().clear();
+    let disabled = workspace::execute(
+        &ctx,
+        &client,
+        W::Settings(BTreeMap::from([("enhance".into(), "关闭".into())])),
+    )
+    .await
+    .unwrap();
+    assert!(
+        server
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|req| req.method == "PUT" && req.path.starts_with("/configs")),
+        "toggling enhance must reload mihomo"
+    );
+    let yaml_off = workspace::compose(&disabled, &ctx).await.unwrap();
+    assert!(!yaml_off.contains("log-level: debug"));
+
+    let reenabled = workspace::execute(
+        &ctx,
+        &client,
+        W::Settings(BTreeMap::from([("enhance".into(), "开启".into())])),
+    )
+    .await
+    .unwrap();
+    let yaml_back = workspace::compose(&reenabled, &ctx).await.unwrap();
+    assert!(yaml_back.contains("log-level: debug"));
+}

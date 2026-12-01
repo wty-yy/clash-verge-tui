@@ -319,6 +319,7 @@ pub struct App {
     pub modal: Option<Modal>,
     pub status: String,
     pub tick: u64,
+    pub anim_tick: u64,
     pub paused: bool,
     pub sort: bool,
     pub dirty: bool,
@@ -330,6 +331,7 @@ pub struct App {
     pub table_offset: usize,
     pub(crate) profile_import_nonce: u64,
     pub(crate) profile_import_pending: Option<u64>,
+    pub(crate) profile_import_started: Option<Instant>,
     pub(crate) profile_import_url: Option<String>,
     pub restart_core: bool,
     pub tun_after_restart: Option<crate::workspace::WorkspaceCommand>,
@@ -360,6 +362,7 @@ impl App {
             modal: None,
             status: "欢迎使用 · 所有网络数据与操作均为本地演示".into(),
             tick: 0,
+            anim_tick: 0,
             paused: false,
             sort: false,
             dirty: false,
@@ -371,6 +374,7 @@ impl App {
             table_offset: 0,
             profile_import_nonce: 0,
             profile_import_pending: None,
+            profile_import_started: None,
             profile_import_url: None,
             restart_core: false,
             tun_after_restart: None,
@@ -378,6 +382,161 @@ impl App {
             restart_after_workspace: false,
             pending_click: None,
         }
+    }
+    pub fn is_animating(&self) -> bool {
+        self.restart_core
+            || self.profile_import_pending.is_some()
+            || self.application_update.phase.busy()
+            || self
+                .live
+                .as_ref()
+                .is_some_and(|live| live.is_pending() || !live.connected)
+    }
+    pub fn spinner_frame(&self) -> &'static str {
+        let frames = crate::live::SPINNER_FRAMES;
+        frames[(self.anim_tick as usize) % frames.len()]
+    }
+    pub fn pending_view(&self) -> Option<crate::live::PendingView> {
+        use crate::live::{PendingKind, PendingView};
+        if self.restart_core {
+            let label = self.tr("正在重启自管内核");
+            return Some(PendingView {
+                kind: PendingKind::RestartCore,
+                spinner: self.spinner_frame(),
+                summary: format!("{label}…"),
+                label,
+                target: None,
+                group: None,
+                elapsed_text: String::new(),
+            });
+        }
+        let live = self.live.as_ref()?;
+        if let Some(op) = &live.pending_op {
+            let label = self.tr(op.label);
+            let target = op.target.as_deref().map(|t| {
+                if op.kind == PendingKind::SwitchMode {
+                    self.tr(t)
+                } else {
+                    t.to_string()
+                }
+            });
+            return Some(PendingView {
+                kind: op.kind,
+                spinner: self.spinner_frame(),
+                label,
+                target,
+                group: op.group.clone(),
+                elapsed_text: op.elapsed_text(),
+                summary: op.summary(self.language),
+            });
+        }
+        if live.pending {
+            let label = self.tr("正在执行 mihomo 操作");
+            return Some(PendingView {
+                kind: PendingKind::Generic,
+                spinner: self.spinner_frame(),
+                summary: self.tr("正在执行 mihomo 操作…"),
+                label,
+                target: None,
+                group: None,
+                elapsed_text: String::new(),
+            });
+        }
+        None
+    }
+    pub fn profile_import_elapsed_text(&self) -> Option<String> {
+        self.profile_import_pending?;
+        self.profile_import_started
+            .map(|started| format!("{:.1}s", started.elapsed().as_secs_f64()))
+    }
+    pub fn is_node_switching(&self, group: &str, node: &str) -> bool {
+        self.live
+            .as_ref()
+            .and_then(|live| live.pending_op.as_ref())
+            .is_some_and(|op| {
+                op.kind == crate::live::PendingKind::SelectNode
+                    && op.group.as_deref() == Some(group)
+                    && op.target.as_deref() == Some(node)
+            })
+    }
+    pub fn is_group_busy(&self, group: &str) -> bool {
+        self.live
+            .as_ref()
+            .and_then(|live| live.pending_op.as_ref())
+            .is_some_and(|op| {
+                matches!(
+                    op.kind,
+                    crate::live::PendingKind::DelayTest | crate::live::PendingKind::UnfixGroup
+                ) && op.group.as_deref() == Some(group)
+            })
+    }
+    pub fn is_profile_busy(&self, index: usize) -> bool {
+        self.live
+            .as_ref()
+            .and_then(|live| live.pending_op.as_ref())
+            .is_some_and(|op| {
+                matches!(
+                    op.kind,
+                    crate::live::PendingKind::SwitchProfile
+                        | crate::live::PendingKind::RefreshProfile
+                        | crate::live::PendingKind::ApplyProfile
+                        | crate::live::PendingKind::DeleteProfile
+                ) && op.profile_index == Some(index)
+            })
+    }
+    pub fn is_home_row_busy(&self, row_id: usize) -> bool {
+        use crate::live::PendingKind;
+        if row_id == 1 && self.restart_core {
+            return true;
+        }
+        let Some(op) = self.live.as_ref().and_then(|live| live.pending_op.as_ref()) else {
+            return false;
+        };
+        match row_id {
+            0 => op.kind == PendingKind::SystemProxy,
+            1 => matches!(
+                op.kind,
+                PendingKind::TunConfig | PendingKind::TunService | PendingKind::RestartCore
+            ),
+            2 => op.kind == PendingKind::SwitchMode,
+            3 => {
+                op.kind == PendingKind::ApplySettings
+                    && op
+                        .target
+                        .as_deref()
+                        .is_some_and(|t| t.starts_with("mixed-port"))
+            }
+            4 => matches!(
+                op.kind,
+                PendingKind::SwitchProfile
+                    | PendingKind::RefreshProfile
+                    | PendingKind::ApplyProfile
+            ),
+            _ => false,
+        }
+    }
+    pub fn is_rule_busy(&self, rule_row_id: usize) -> bool {
+        let Some(live) = self.live.as_ref() else {
+            return false;
+        };
+        let Some(op) = live.pending_op.as_ref() else {
+            return false;
+        };
+        op.kind == crate::live::PendingKind::ToggleRule
+            && live
+                .rule_indices
+                .get(rule_row_id)
+                .copied()
+                .is_some_and(|idx| op.rule_index == Some(idx))
+    }
+    pub fn is_provider_busy(&self, name: &str) -> bool {
+        self.live
+            .as_ref()
+            .and_then(|live| live.pending_op.as_ref())
+            .is_some_and(|op| {
+                op.kind == crate::live::PendingKind::UpdateProvider
+                    && op.target.as_deref() == Some(name)
+            })
     }
     pub fn sync_language(&mut self) {
         self.language = Language::from_preference(self.state.value("language"));
@@ -505,6 +664,13 @@ impl App {
                     )
                 };
                 if let Some(live) = &self.live {
+                    let node_index: std::collections::HashMap<&str, usize> = self
+                        .state
+                        .nodes
+                        .iter()
+                        .enumerate()
+                        .map(|(i, node)| (node.name.as_str(), i))
+                        .collect();
                     self.state
                         .groups
                         .get(self.sub)
@@ -513,12 +679,9 @@ impl App {
                             members
                                 .iter()
                                 .filter_map(|name| {
-                                    self.state
-                                        .nodes
-                                        .iter()
-                                        .enumerate()
-                                        .find(|(_, node)| node.name == *name)
-                                        .map(|(i, node)| make_row(i, node))
+                                    node_index
+                                        .get(name.as_str())
+                                        .map(|&i| make_row(i, &self.state.nodes[i]))
                                 })
                                 .collect()
                         })
@@ -555,7 +718,13 @@ impl App {
                             } else {
                                 format!("{} / {} GB", p.used, p.total)
                             },
-                            format!("{} min", p.interval),
+                            if p.interval == "0" {
+                                "关闭".into()
+                            } else if p.interval.is_empty() || p.interval == "—" {
+                                "—".into()
+                            } else {
+                                format!("{} min", p.interval)
+                            },
                             p.updated.clone(),
                         ],
                     )
@@ -674,7 +843,14 @@ impl App {
                 .iter()
                 .enumerate()
                 .filter(|(_, s)| s.category == self.sub)
-                .map(|(i, s)| row(i, vec![s.name.into(), s.description.into(), "›".into()]))
+                .map(|(i, s)| {
+                    let description = if s.name == "检查更新" {
+                        self.update_section_description(s.description)
+                    } else {
+                        s.description.into()
+                    };
+                    row(i, vec![s.name.into(), description, "›".into()])
+                })
                 .collect(),
         };
         for row in &mut rows {
@@ -684,9 +860,16 @@ impl App {
                     Page::Profiles => {
                         column == 0
                             || (self.sub == 1 && column == 3)
+                            || (self.sub == 0 && column == 3 && cell == "关闭")
                             || (self.sub == 0 && column == 4)
                     }
-                    Page::Settings => true,
+                    Page::Settings => {
+                        column != 1
+                            || matches!(self.application_update.phase, crate::updater::Phase::Idle)
+                            || settings::sections()
+                                .get(row.id)
+                                .is_none_or(|s| s.name != "检查更新")
+                    }
                     Page::Unlock => column == 1 || column == 2,
                     Page::Proxies => column == 4,
                     _ => false,
@@ -710,6 +893,53 @@ impl App {
             }
         }
         rows
+    }
+    fn update_section_description(&self, default: &str) -> String {
+        use crate::updater::Phase;
+        let version = self
+            .application_update
+            .latest
+            .as_ref()
+            .map(|v| format!("v{v}"))
+            .unwrap_or_default();
+        let spinner = self.spinner_frame();
+        match &self.application_update.phase {
+            Phase::Idle => default.into(),
+            Phase::Checking => format!("{spinner} {}", self.tr("正在检查更新…")),
+            Phase::Available => format!(
+                "{} {version} · {}",
+                self.tr("发现新版本"),
+                self.tr("Enter 立即更新")
+            ),
+            Phase::Downloading { received, total } => {
+                if let Some(total) = total.filter(|n| *n > 0) {
+                    format!(
+                        "{spinner} {} {version} {:.0}% ({} / {})",
+                        self.tr("正在下载"),
+                        *received as f64 / total as f64 * 100.0,
+                        crate::live::bytes(*received),
+                        crate::live::bytes(total),
+                    )
+                } else {
+                    format!(
+                        "{spinner} {} {version} {}",
+                        self.tr("正在下载"),
+                        crate::live::bytes(*received),
+                    )
+                }
+            }
+            Phase::Verifying => format!("{spinner} {}", self.tr("正在校验发行包…")),
+            Phase::Installing => format!("{spinner} {}", self.tr("正在安装更新…")),
+            Phase::Installed(_) => format!("{version} · {}", self.tr("Enter 重启生效")),
+            Phase::Failed(error) => {
+                format!(
+                    "{} · {} · {}",
+                    self.tr("更新失败"),
+                    self.tr("重试"),
+                    self.tr(error)
+                )
+            }
+        }
     }
     pub fn selected_id(&self) -> Option<usize> {
         self.rows().get(self.selected).map(|r| r.id)
@@ -750,11 +980,17 @@ impl App {
     }
     fn move_horizontal(&mut self, delta: isize) {
         if self.page == Page::Home {
-            self.home_focus = if delta < 0 {
-                HomeFocus::Controls
+            let focuses: &[HomeFocus] = if self.application_update.visible() {
+                &[HomeFocus::Controls, HomeFocus::Profile, HomeFocus::Update]
             } else {
-                HomeFocus::Profile
+                &[HomeFocus::Controls, HomeFocus::Profile]
             };
+            let index = focuses
+                .iter()
+                .position(|focus| *focus == self.home_focus)
+                .unwrap_or(0);
+            let next = (index as isize + delta).clamp(0, focuses.len() as isize - 1) as usize;
+            self.home_focus = focuses[next];
         } else {
             self.change_sub(delta);
         }
@@ -908,7 +1144,11 @@ impl App {
                 KeyCode::Backspace => {
                     self.query.pop();
                 }
-                KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
+                KeyCode::Char(c)
+                    if !key
+                        .modifiers
+                        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+                {
                     self.query.push(c)
                 }
                 _ => {}
@@ -1102,10 +1342,15 @@ impl App {
             Action::Cancel => {
                 if matches!(
                     &self.modal,
-                    Some(Modal::Confirm {
-                        target: Confirm::TunService,
-                        ..
-                    })
+                    Some(
+                        Modal::Confirm {
+                            target: Confirm::TunService,
+                            ..
+                        } | Modal::Form {
+                            target: SaveTarget::TunServicePassword,
+                            ..
+                        }
+                    )
                 ) {
                     self.tun_after_restart = None;
                 }
@@ -1127,10 +1372,15 @@ impl App {
         if key.code == KeyCode::Esc {
             if matches!(
                 &self.modal,
-                Some(Modal::Confirm {
-                    target: Confirm::TunService,
-                    ..
-                })
+                Some(
+                    Modal::Confirm {
+                        target: Confirm::TunService,
+                        ..
+                    } | Modal::Form {
+                        target: SaveTarget::TunServicePassword,
+                        ..
+                    }
+                )
             ) {
                 self.tun_after_restart = None;
             }
@@ -1159,13 +1409,24 @@ impl App {
                 self.backup_key(key.code, selected);
                 return;
             }
+            let vim = self.state.value("vim") == "开启";
             match key.code {
                 KeyCode::Up => {
                     self.modal = Some(Modal::Backups {
                         selected: selected.saturating_sub(1),
                     })
                 }
+                KeyCode::Char('k') if vim => {
+                    self.modal = Some(Modal::Backups {
+                        selected: selected.saturating_sub(1),
+                    })
+                }
                 KeyCode::Down => {
+                    self.modal = Some(Modal::Backups {
+                        selected: (selected + 1).min(self.state.backups.len().saturating_sub(1)),
+                    })
+                }
+                KeyCode::Char('j') if vim => {
                     self.modal = Some(Modal::Backups {
                         selected: (selected + 1).min(self.state.backups.len().saturating_sub(1)),
                     })
@@ -1316,7 +1577,11 @@ impl App {
                     query.pop();
                     *selected = 0;
                 }
-                KeyCode::Char(c) => {
+                KeyCode::Char(c)
+                    if !key
+                        .modifiers
+                        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+                {
                     query.push(c);
                     *selected = 0;
                 }
@@ -1665,6 +1930,13 @@ impl App {
         }
         match section.name {
             "安装 / 修复 TUN 权限服务" | "卸载 TUN 权限服务" => self.detail(section.name, "演示模式不安装或卸载系统服务"),
+            "检查更新" => self.detail(
+                "检查更新",
+                format!(
+                    "Clash Verge TUI v{}\n\n当前为演示模式，不执行在线检查或下载应用更新。\n无参数启动后可在此按 Enter 检查并安装新版本。",
+                    env!("CARGO_PKG_VERSION")
+                ),
+            ),
             "运行配置"=>self.runtime(),
             "诊断与目录"=>self.detail("诊断与目录",format!("Clash Verge TUI v{}\n状态目录：{}\n状态文件：demo-state.json\n数据模式：本地演示\n后端连接：未接入\n备份数量：{}\n\n未读取 Clash Verge 的真实配置、密钥或订阅。\n网络设置仅保存为演示值；实际生效的是主题、导航、\n图表、鼠标、Vim 键位、启动页与刷新间隔。",env!("CARGO_PKG_VERSION"),self.data_dir.display(),self.state.backups.len())),
             "桌面功能映射"=>self.detail("桌面功能映射","终端适配\n\n桌面导航 → 数字键 1–8 / 鼠标侧栏\n托盘快捷操作 → 首页快捷控制\n全局热键 → 终端内快捷键\n配置编辑器 → 多行表单\n文件选择 → 路径与文本输入\n开发者工具 → 诊断页 / --snapshot\n\n窗口标题栏、托盘图标、字体和 CSS 由终端或桌面管理。\n介面支持简体中文、繁體中文与 English，可在设置中切换。\n真实模式支持 TUN、代理守卫、后台服务、自启动与备份同步。"),
@@ -1949,7 +2221,12 @@ impl App {
         self.selected = self.selected.min(self.rows().len().saturating_sub(1));
     }
     pub fn help(&mut self) {
-        self.detail("键盘操作","导航\n  1–8               切换主页面\n  Tab / Shift+Tab   切换区域或分组\n  ← → / h l         首页左右区域；其他页面切换分组\n  ↑ ↓ / j k         选择条目\n  PgUp / PgDn       快速翻页\n  Enter / Space     执行主操作\n  /                 搜索当前列表\n  :                 页面跳转面板\n  Esc               取消弹窗 / 清除搜索\n  t                 切换深色 / 浅色主题\n  q / Ctrl+C        退出\n\n页面操作（以当前模式工具栏为准）\n  a / e / d         新建 / 编辑 / 删除\n  r                 刷新或检测\n  s                 排序（代理 / 连接）\n  m                 代理模式切换\n  v                 编辑订阅 YAML\n  [ / ]             上移 / 下移订阅或增强链\n  D                 关闭全部连接\n  p / c             暂停 / 清空日志\n  b / R             创建 / 恢复最近备份（设置页）\n\n表单\n  Tab / ↑ ↓         切换字段\n  ← → / Space       切换开关或选项\n  Home / End        文本首尾\n  Ctrl+U            清空当前字段\n  Enter             下一字段；多行字段换行\n  s                 保存（文本编辑时先 Tab 聚焦保存按钮）\n\n鼠标\n  点击侧栏、标签、工具按钮；单击行选择，双击等同 Enter\n  同一行同一位置附近 400 毫秒内双击；备份恢复仍需确认\n  滚轮移动选择；Shift+鼠标使用终端原生文本选择\n\n默认启动使用应用自管内核；--demo 使用独立演示数据。\n详情见 README。" );
+        const BASE: &str = "导航\n  1–8               切换主页面\n  Tab / Shift+Tab   切换区域或分组\n  ← → / h l         首页左右区域；其他页面切换分组\n  ↑ ↓ / j k         选择条目\n  PgUp / PgDn       快速翻页\n  Enter / Space     执行主操作\n  /                 搜索当前列表\n  :                 页面跳转面板\n  Esc               取消弹窗 / 清除搜索\n  t                 切换深色 / 浅色主题\n  q / Ctrl+C        退出\n\n页面操作（以当前模式工具栏为准）\n  a / e / d         新建 / 编辑 / 删除\n  r                 刷新或检测\n  s                 排序（代理 / 连接）\n  m                 代理模式切换\n  v                 编辑订阅 YAML\n  [ / ]             上移 / 下移订阅或增强链\n  D                 关闭全部连接\n  p / c             暂停 / 清空日志\n  b / R             创建 / 恢复最近备份（设置页）\n\n表单\n  Tab / ↑ ↓         切换字段\n  ← → / Space       切换开关或选项\n  Home / End        文本首尾\n  Ctrl+U            清空当前字段\n  Enter             下一字段；多行字段换行\n  s                 保存（文本编辑时先 Tab 聚焦保存按钮）\n\n鼠标\n  点击侧栏、标签、工具按钮；单击行选择，双击等同 Enter\n  同一行同一位置附近 400 毫秒内双击；备份恢复仍需确认\n  滚轮移动选择；Shift+鼠标使用终端原生文本选择\n\n默认启动使用应用自管内核；--demo 使用独立演示数据。\n详情见 README。";
+        const EXTRA: &str = "真实模式扩展操作\n  c                 取消自动选择固定（代理页）\n  i                 查看订阅详情（订阅页）\n  R                 重载工作区（订阅页）/ 重置规则覆写（规则页）\n  x                 导出日志或诊断信息（日志 / 设置页）\n  u / g / o         检查更新 / 更新 GeoData / 打开界面或目录（设置页）";
+        self.detail(
+            "键盘操作",
+            format!("{}\n\n{}", self.tr(BASE), self.tr(EXTRA)),
+        );
     }
 }
 
@@ -2052,5 +2329,69 @@ mod mouse_tests {
         app.mouse_at(event, start + Duration::from_millis(100));
         assert_eq!(app.selected, 1);
         assert_eq!(app.state.value("system_proxy"), "关闭");
+    }
+
+    #[test]
+    fn horizontal_keys_reach_update_card_and_modals_handle_edge_cases() {
+        let mut app = App::new(DemoState::default(), PathBuf::from("/tmp/demo"));
+        app.application_update.latest = Some(semver::Version::new(2, 0, 0));
+        app.application_update.phase = crate::updater::Phase::Available;
+        assert_eq!(app.home_focus, HomeFocus::Controls);
+        app.key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
+        assert_eq!(app.home_focus, HomeFocus::Profile);
+        app.key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
+        assert_eq!(app.home_focus, HomeFocus::Update);
+        app.key(KeyEvent::new(KeyCode::Char('h'), KeyModifiers::NONE));
+        assert_eq!(app.home_focus, HomeFocus::Profile);
+
+        // Cancelling TUN password form clears tun_after_restart.
+        app.tun_after_restart = Some(crate::workspace::WorkspaceCommand::Read);
+        app.tun_password_form();
+        app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(app.tun_after_restart.is_none());
+
+        // Search and Palette ignore Ctrl/Alt chord characters.
+        app.key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
+        app.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::ALT));
+        assert!(app.query.is_empty());
+        app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        app.key(KeyEvent::new(KeyCode::Char(':'), KeyModifiers::NONE));
+        app.key(KeyEvent::new(KeyCode::Char('z'), KeyModifiers::ALT));
+        assert!(matches!(&app.modal, Some(Modal::Palette { query, .. }) if query.is_empty()));
+        app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+
+        // Modal::Backups supports Vim j/k.
+        app.state.backups.push(Backup {
+            name: "b1".into(),
+            settings: Default::default(),
+            profiles: vec![],
+            active_profile: 0,
+            enhancements: vec![],
+            rules: vec![],
+        });
+        app.state.backups.push(Backup {
+            name: "b2".into(),
+            settings: Default::default(),
+            profiles: vec![],
+            active_profile: 0,
+            enhancements: vec![],
+            rules: vec![],
+        });
+        app.modal = Some(Modal::Backups { selected: 0 });
+        app.key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE));
+        assert!(matches!(app.modal, Some(Modal::Backups { selected: 1 })));
+        app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::NONE));
+        assert!(matches!(app.modal, Some(Modal::Backups { selected: 0 })));
+
+        // Zero profile refresh interval displays Off/关闭 rather than "0 min".
+        app.modal = None;
+        app.state.profiles[0].interval = "0".into();
+        app.navigate(Page::Profiles);
+        app.state.settings.insert("language".into(), "zh-CN".into());
+        app.sync_language();
+        assert_eq!(app.rows()[0].cells[3], "关闭");
+        app.state.settings.insert("language".into(), "en".into());
+        app.sync_language();
+        assert_eq!(app.rows()[0].cells[3], "Off");
     }
 }

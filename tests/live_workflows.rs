@@ -666,7 +666,7 @@ fn home_update_events_allow_retry_and_restart_without_blocking_controller_action
     use clash_verge_tui::updater::{Event, Phase};
     let mut app = app();
     app.handle_core(CoreEvent::ApplicationUpdate(Event::Checked(Ok(Some(
-        semver::Version::new(1, 8, 0),
+        semver::Version::new(9, 0, 0),
     )))));
     assert!(app.modal.is_none());
     app.action(Action::UpdateApplication);
@@ -735,7 +735,7 @@ fn home_update_mouse_click_and_keyboard_focus_use_the_visible_button() {
     for (width, height) in [(76, 24), (120, 40)] {
         let mut app = app();
         app.handle_core(CoreEvent::ApplicationUpdate(Event::Checked(Ok(Some(
-            semver::Version::new(1, 8, 0),
+            semver::Version::new(9, 0, 0),
         )))));
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         terminal.draw(|frame| ui::draw(frame, &mut app)).unwrap();
@@ -872,4 +872,282 @@ fn hidden_nested_url_test_groups_stay_hidden_resolve_active_leaf_delay_and_rende
         .collect::<Vec<_>>()
         .join("\n");
     assert!(text.contains("Candidates:"), "{text}");
+}
+
+fn render_text(app: &mut App, width: u16, height: u16) -> String {
+    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+    terminal.draw(|frame| ui::draw(frame, app)).unwrap();
+    let buffer = terminal.backend().buffer();
+    let mut text = String::new();
+    for y in 0..height {
+        let mut x = 0;
+        while x < width {
+            let sym = buffer[(x, y)].symbol();
+            text.push_str(sym);
+            x += unicode_width::UnicodeWidthStr::width(sym).max(1) as u16;
+        }
+        text.push('\n');
+    }
+    text
+}
+
+#[test]
+fn pending_waiting_display_renders_spinner_banner_and_inline_indicators_across_sizes_and_languages()
+{
+    use clash_verge_tui::live::{PendingKind, PendingOp, SPINNER_FRAMES};
+
+    for (language, working_badge, switching_label, import_label) in [
+        ("zh-CN", "处理中", "正在切换节点", "导入中"),
+        ("zh-TW", "處理中", "正在切換節點", "匯入中"),
+        ("en", "Working", "Switching node", "Importing"),
+    ] {
+        for theme in ["深色", "浅色"] {
+            let mut a = app();
+            a.state.settings.insert("language".into(), language.into());
+            a.state.settings.insert("theme".into(), theme.into());
+            a.sync_language();
+            a.navigate(Page::Proxies);
+            a.sub = a
+                .state
+                .groups
+                .iter()
+                .position(|g| g.name == "Main / #?")
+                .unwrap();
+            a.selected = 1;
+            a.activate();
+            assert!(a.is_animating());
+
+            for (width, height) in [(120, 40), (76, 24), (60, 18)] {
+                a.anim_tick = 2;
+                let frame = SPINNER_FRAMES[2];
+                let screen = render_text(&mut a, width, height);
+                assert!(
+                    screen.contains(frame),
+                    "{language} {theme} {width}x{height} missing spinner {frame}:\n{screen}"
+                );
+                assert!(
+                    screen.contains(switching_label),
+                    "{language} {theme} {width}x{height} missing label {switching_label}:\n{screen}"
+                );
+                assert!(
+                    screen.contains("Second"),
+                    "{language} {theme} {width}x{height} missing target node:\n{screen}"
+                );
+                assert!(
+                    screen.contains(&format!("{frame} Second")),
+                    "{language} {theme} {width}x{height} missing inline node spinner:\n{screen}"
+                );
+                if width >= 76 {
+                    assert!(
+                        screen.contains(working_badge),
+                        "{language} {theme} {width}x{height} missing waiting banner badge:\n{screen}"
+                    );
+                }
+                assert!(
+                    screen.contains("[✓]"),
+                    "{language} {theme} {width}x{height} must preserve [✓] checkbox"
+                );
+            }
+
+            // Profile link import shows animated button independently in the modal.
+            a.handle_core(CoreEvent::Completed(Ok(())));
+            a.live.as_mut().unwrap().managed = Some(ManagedSettings {
+                controller: "127.0.0.1:9090".into(),
+                secret: String::new(),
+                port: 7890,
+                binary: "/bin/true".into(),
+            });
+            a.navigate(Page::Profiles);
+            a.command('a');
+            if let Some(Modal::Form { fields, .. }) = &mut a.modal {
+                let url = fields.iter_mut().find(|f| f.key == "url").unwrap();
+                url.value = "https://example.com/sub.yaml".into();
+                url.cursor = url.value.len();
+            }
+            a.action(Action::ImportProfile);
+            a.anim_tick = 3;
+            let mut modal_terminal = Terminal::new(TestBackend::new(120, 40)).unwrap();
+            modal_terminal
+                .draw(|frame| ui::draw(frame, &mut a))
+                .unwrap();
+            let buf = modal_terminal.backend().buffer();
+            let mut modal_screen = String::new();
+            let mut hint_spinner_fg = None;
+            let import_hint_prefix = format!(
+                "{} {}",
+                SPINNER_FRAMES[3],
+                clash_verge_tui::locale::translate("正在下载并校验订阅配置…", a.language)
+            );
+            for y in 0..40 {
+                let mut row = String::new();
+                let mut x = 0;
+                while x < 120 {
+                    let sym = buf[(x, y)].symbol();
+                    row.push_str(sym);
+                    x += unicode_width::UnicodeWidthStr::width(sym).max(1) as u16;
+                }
+                if row.contains(&import_hint_prefix) {
+                    if let Some(col) =
+                        (0..120).find(|&cx| buf[(cx, y)].symbol() == SPINNER_FRAMES[3])
+                    {
+                        hint_spinner_fg = Some(buf[(col, y)].fg);
+                    }
+                }
+                modal_screen.push_str(&row);
+                modal_screen.push('\n');
+            }
+            assert!(
+                modal_screen.contains(&format!("[ {} {} ]", SPINNER_FRAMES[3], import_label)),
+                "{language} {theme} modal import button missing spinner:\n{modal_screen}"
+            );
+            assert!(
+                modal_screen.contains(&import_hint_prefix),
+                "{language} {theme} modal import hint missing spinner/progress:\n{modal_screen}"
+            );
+            let expected_cyan = if theme == "浅色" {
+                ratatui::style::Color::Rgb(14, 116, 144)
+            } else {
+                ratatui::style::Color::Rgb(92, 207, 230)
+            };
+            assert_eq!(
+                hint_spinner_fg,
+                Some(expected_cyan),
+                "{language} {theme} modal import hint should render in cyan, not red"
+            );
+            a.modal = None;
+
+            // Home quick-control row & connecting vs reconnecting badges.
+            a.navigate(Page::Home);
+            a.live.as_mut().unwrap().set_pending(
+                PendingOp::new(PendingKind::SwitchMode, "正在切换代理模式").with_target("全局"),
+            );
+            a.anim_tick = 1;
+            let home_pending = render_text(&mut a, 120, 40);
+            assert!(
+                home_pending.contains(SPINNER_FRAMES[1]),
+                "{language} {theme} home pending missing spinner:\n{home_pending}"
+            );
+            a.live.as_mut().unwrap().clear_pending();
+
+            // Startup connecting vs dropped reconnecting distinction.
+            a.live.as_mut().unwrap().connected = false;
+            a.live.as_mut().unwrap().ever_connected = false;
+            let connecting = render_text(&mut a, 120, 40);
+            assert!(
+                connecting.contains(SPINNER_FRAMES[1]),
+                "{language} connecting state should animate:\n{connecting}"
+            );
+            a.live.as_mut().unwrap().ever_connected = true;
+            let reconnecting = render_text(&mut a, 120, 40);
+            assert_ne!(
+                connecting, reconnecting,
+                "connecting and reconnecting states should be visually distinct"
+            );
+        }
+    }
+}
+
+#[test]
+fn live_toolbars_and_narrow_rules_preserve_valid_actions_and_checkbox_column() {
+    let mut a = app();
+    // Profiles -> Enhancements (sub == 1) must not expose dead v YAML / i details buttons.
+    a.navigate(Page::Profiles);
+    a.sub = 1;
+    let enh = render_text(&mut a, 120, 40);
+    assert!(enh.contains("a 新建"), "{enh}");
+    assert!(!enh.contains("v YAML"), "{enh}");
+    assert!(!enh.contains("i 详情"), "{enh}");
+    assert!(!a
+        .hits
+        .iter()
+        .any(|(_, action)| matches!(action, Action::Key('v') | Action::Key('i'))));
+
+    // Logs live toolbar exposes x 导出.
+    a.navigate(Page::Logs);
+    let logs = render_text(&mut a, 120, 40);
+    assert!(logs.contains("x 导出"), "{logs}");
+    assert!(a
+        .hits
+        .iter()
+        .any(|(_, action)| matches!(action, Action::Key('x'))));
+
+    // Narrow Rules table retains the [✓]/[ ] status column.
+    a.navigate(Page::Rules);
+    a.sub = 0;
+    for (w, h) in [(60, 18), (76, 24)] {
+        let screen = render_text(&mut a, w, h);
+        assert!(
+            screen.contains("[✓]") || screen.contains("[ ]"),
+            "narrow Rules {w}x{h} dropped checkbox column:\n{screen}"
+        );
+    }
+}
+
+#[test]
+fn multiline_editor_renders_large_profile_viewport_with_cursor_visible() {
+    let mut a = app();
+    let mut large = String::with_capacity(20_000 * 32);
+    for i in 0..20_000 {
+        large.push_str(&format!("  - {{name: node-{i:05}, type: direct}}\n"));
+    }
+    large.push_str("  - {name: cursor-tail-node, type: direct}");
+    let field = Field::new("content", "订阅配置 YAML", &large, Kind::Multiline);
+    a.form("编辑 YAML", vec![field], SaveTarget::ProfileContent(0));
+    let screen = render_text(&mut a, 120, 40);
+    assert!(
+        screen.contains("cursor-tail-node"),
+        "viewport should scroll to tail cursor line:\n{screen}"
+    );
+}
+
+#[test]
+fn about_settings_check_for_updates_checks_installs_and_restarts() {
+    use clash_verge_tui::updater::{Command as UpdateCommand, Event, Phase};
+    let mut a = app();
+    a.navigate(Page::Settings);
+    a.sub = 4; // 关于
+    let rows = a.rows();
+    let idx = rows
+        .iter()
+        .position(|r| r.cells[0] == "检查更新")
+        .expect("Check for updates row in About settings");
+    a.selected = idx;
+
+    // Enter triggers update check and updates row description with spinner.
+    a.activate();
+    assert!(matches!(
+        a.live.as_ref().unwrap().outbox.last(),
+        Some(Command::ApplicationUpdate(UpdateCommand::Check))
+    ));
+    assert!(matches!(a.application_update.phase, Phase::Checking));
+    assert!(a.rows()[idx].cells[1].contains("正在检查更新…"));
+
+    // Receiving an available release exposes version + Enter triggers install.
+    a.handle_core(CoreEvent::ApplicationUpdate(Event::Checked(Ok(Some(
+        semver::Version::new(9, 0, 0),
+    )))));
+    assert!(a.rows()[idx].cells[1].contains("v9.0.0"));
+    a.activate();
+    assert!(matches!(
+        a.live.as_ref().unwrap().outbox.last(),
+        Some(Command::ApplicationUpdate(UpdateCommand::Install(v))) if *v == semver::Version::new(9, 0, 0)
+    ));
+
+    // Installed state lets Enter restart the application.
+    a.handle_core(CoreEvent::ApplicationUpdate(Event::Finished(Ok(
+        "/tmp/fixture-bin".into(),
+    ))));
+    assert!(a.rows()[idx].cells[1].contains("Enter 重启生效"));
+    a.activate();
+    assert!(a.restart_app && a.quit);
+
+    // English localization renders properly.
+    a.restart_app = false;
+    a.quit = false;
+    a.application_update.phase = Phase::Idle;
+    a.application_update.latest = None;
+    a.state.settings.insert("language".into(), "en".into());
+    a.sync_language();
+    let en = render_text(&mut a, 120, 40);
+    assert!(en.contains("Check for updates"), "{en}");
 }

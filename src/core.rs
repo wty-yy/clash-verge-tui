@@ -4,7 +4,10 @@ use reqwest::{Client, Method, Response};
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeSet, VecDeque},
-    sync::mpsc,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        mpsc, Arc,
+    },
     thread,
     time::Duration,
 };
@@ -525,80 +528,499 @@ impl Worker {
         let (log_tx, logs) = mpsc::sync_channel(300);
         let (stop, mut stopped) = watch::channel(false);
         let log_stop = stopped.clone();
-        let thread=thread::Builder::new().name("mihomo-controller".into()).spawn(move||runtime.block_on(async move {
-            let log_client=client.clone();let log_task=tokio::spawn(async move {log_client.logs(log_tx,log_stop).await;});
-            let mut interval=tokio::time::interval(Duration::from_secs(1));
-            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            let mut guard_at=std::time::Instant::now();let mut ticks=0u64;let mut poll_every=1u64;let mut delay_at=std::time::Instant::now();let mut auto_delay:Option<tokio::task::JoinHandle<()>>=None;
-            let mut auto_update:Option<tokio::task::JoinHandle<()>>=None;
-            if let Some(context)=&workspace {
-                if crate::workspace::load(&context.dir).ok().is_some_and(|w|w.state.preferences.get("auto_check").is_none_or(|v|v=="开启")) {
-                    let tx=events_tx.clone();
-                    auto_update=Some(tokio::spawn(crate::updater::execute(crate::updater::Command::Check, tx)));
-                }
-            }
+        let thread = thread::Builder::new()
+            .name("mihomo-controller".into())
+            .spawn(move || {
+                runtime.block_on(async move {
+                    let log_client = client.clone();
+                    let log_task = tokio::spawn(async move {
+                        log_client.logs(log_tx, log_stop).await;
+                    });
+                    let mut interval = tokio::time::interval(Duration::from_secs(1));
+                    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                    let mut guard_at = std::time::Instant::now();
+                    let mut ticks = 0u64;
+                    let mut poll_every = 1u64;
+                    let mut delay_at = std::time::Instant::now();
+                    let mut auto_delay: Option<tokio::task::JoinHandle<()>> = None;
+                    let mut auto_update: Option<tokio::task::JoinHandle<()>> = None;
+                    let mut active_cmd: Option<tokio::task::JoinHandle<()>> = None;
+                    let mut pending_cmds: VecDeque<(Command, bool)> = VecDeque::new();
+                    let mut import_tasks: Vec<tokio::task::JoinHandle<()>> = Vec::new();
+                    let mut snapshot_task: Option<tokio::task::JoinHandle<()>> = None;
+                    let mut status_task: Option<tokio::task::JoinHandle<()>> = None;
+                    let snapshot_gen = Arc::new(AtomicU64::new(0));
 
-            loop {
-                let mut command=tokio::select! {_=stopped.changed()=>break, command=receiver.recv()=>{if command.is_none(){break;}command},_=interval.tick()=>None};
-                let automatic=command.is_none();
-                if automatic {ticks+=1;if let Some(context)=&workspace{let proxy=crate::platform::SystemProxy::new(context.dir.clone());if let Ok(state)=crate::workspace::load(&context.dir){let prefs=&state.state.preferences;let delay=prefs.get("guard_interval").and_then(|s|s.parse::<u64>().ok()).unwrap_or(30).max(1);if prefs.get("system_proxy").is_some_and(|s|s=="开启") && prefs.get("guard").is_none_or(|s|s=="开启") && guard_at.elapsed()>=Duration::from_secs(delay){let _=proxy.guard().await;guard_at=std::time::Instant::now();}
-if ticks.is_multiple_of(3){let host=prefs.get("proxy_host").map(String::as_str).unwrap_or("127.0.0.1");let port=state.state.overrides.get(serde_yaml_ng::Value::from("mixed-port")).and_then(serde_yaml_ng::Value::as_u64).unwrap_or(context.port as u64) as u16;let status=proxy.status(host,port).await.unwrap_or("不可用".into());let _=events_tx.send(CoreEvent::SystemProxyStatus(status));let service=crate::service::status(&context.dir).await;let _=events_tx.send(CoreEvent::ServiceStatus(service));}}}}
-                if command.is_none(){if let Some(context)=&workspace{if let Ok(Some(index))=crate::workspace::due(&context.dir){command=Some(Command::Workspace(crate::workspace::WorkspaceCommand::Refresh(index)));}}}
-                if automatic {if let Some(context)=&workspace{if let Ok(state)=crate::workspace::load(&context.dir){let prefs=state.state.preferences;let delay=prefs.get("delay_interval").and_then(|s|s.parse::<u64>().ok()).unwrap_or(300).max(30);if prefs.get("auto_delay").is_some_and(|v|v=="开启")&&delay_at.elapsed()>=Duration::from_secs(delay)&&auto_delay.as_ref().is_none_or(|t|t.is_finished()){delay_at=std::time::Instant::now();let api=client.clone();let tx=events_tx.clone();auto_delay=Some(tokio::spawn(async move{if let Ok(value)=api.get(&["proxies"]).await{if let Some(proxies)=value["proxies"].as_object(){let has_non_global=proxies.iter().any(|(name,group)|name!="GLOBAL"&&!group["hidden"].as_bool().unwrap_or(false)&&group["type"].as_str()==Some("Selector"));for(name,group)in proxies{if group["type"].as_str()==Some("Selector")&&!group["hidden"].as_bool().unwrap_or(false)&&(!has_non_global||name!="GLOBAL"){let _=api.execute(&Command::Delay{group:name.clone(),url:prefs.get("test_url").cloned().unwrap_or("https://www.gstatic.com/generate_204".into()),timeout:5000}).await;}}}}let _=tx.send(CoreEvent::BackgroundNotice("自动测速已完成".into()));}));}}}}
-                if let Some(command)=command {
-                    if let Command::ApplicationUpdate(task)=command {
-                        if auto_update.as_ref().is_none_or(|task|task.is_finished()) {
-                            auto_update=Some(tokio::spawn(crate::updater::execute(task,events_tx.clone())));
+                    if let Some(context) = &workspace {
+                        if crate::workspace::load(&context.dir).ok().is_some_and(|w| {
+                            w.state
+                                .preferences
+                                .get("auto_check")
+                                .is_none_or(|v| v == "开启")
+                        }) {
+                            let tx = events_tx.clone();
+                            auto_update = Some(tokio::spawn(crate::updater::execute(
+                                crate::updater::Command::Check,
+                                tx,
+                            )));
                         }
-                        continue;
                     }
-                    if let Command::PollEvery(value)=command{poll_every=value.clamp(1,60);continue;}
-                    if let Command::ImportProfile { request, url, proxy }=&command {
-                        let source=crate::subscriptions::Source{name:String::new(),url:url.clone(),proxy:proxy.clone()};
-                        let result=tokio::select!{_=stopped.changed()=>break,result=crate::subscriptions::fetch(&source)=>result}.map_err(|error|error.to_string());
-                        let _=events_tx.send(CoreEvent::ProfileImported{request:*request,result});
-                        continue;
+
+                    let spawn_command = |command: Command, automatic: bool| {
+                        let client = client.clone();
+                        let workspace = workspace.clone();
+                        let events_tx = events_tx.clone();
+                        let snapshot_gen = snapshot_gen.clone();
+                        tokio::spawn(async move {
+                            match command {
+                                Command::UninstallTunService { password } => {
+                                    let result = if let Some(context) = &workspace {
+                                        crate::service::uninstall_tun_service_with_password(
+                                            &context.dir,
+                                            &password,
+                                        )
+                                        .await
+                                    } else {
+                                        Err(anyhow!("TUN 权限服务需要自管工作区"))
+                                    };
+                                    let _ = events_tx.send(CoreEvent::TunServiceUninstalled(
+                                        result.map_err(|error| error.to_string()),
+                                    ));
+                                }
+                                Command::InstallTunService { password } => {
+                                    let result = if let Some(context) = &workspace {
+                                        crate::service::install_tun_service(
+                                            &context.dir,
+                                            &password,
+                                        )
+                                        .await
+                                    } else {
+                                        Err(anyhow!("TUN 权限服务需要自管工作区"))
+                                    };
+                                    let _ = events_tx.send(CoreEvent::TunServiceInstalled(
+                                        result.map_err(|error| error.to_string()),
+                                    ));
+                                }
+                                Command::Extra(task) => match crate::extras::execute(task).await {
+                                    Ok(result) => {
+                                        let _ = events_tx.send(CoreEvent::Extra(result));
+                                        let _ = events_tx.send(CoreEvent::Completed(Ok(())));
+                                    }
+                                    Err(error) => {
+                                        let _ = events_tx
+                                            .send(CoreEvent::Completed(Err(error.to_string())));
+                                    }
+                                },
+                                Command::Backup(task) => {
+                                    let result = if let Some(context) = &workspace {
+                                        crate::backup::execute(context, &client, task).await
+                                    } else {
+                                        Err(anyhow!("备份操作需要独立工作区"))
+                                    };
+                                    match result {
+                                        Ok(result) => {
+                                            snapshot_gen.fetch_add(1, Ordering::AcqRel);
+                                            let _ = events_tx.send(CoreEvent::Backups(result));
+                                            let _ = events_tx.send(CoreEvent::Completed(Ok(())));
+                                        }
+                                        Err(error) => {
+                                            let _ = events_tx
+                                                .send(CoreEvent::Completed(Err(error.to_string())));
+                                        }
+                                    }
+                                }
+                                Command::Workspace(task) => {
+                                    let previous_tun = if matches!(
+                                        &task,
+                                        crate::workspace::WorkspaceCommand::Settings(values)
+                                            if values.keys().any(|key| {
+                                                crate::network::TUN_SETTING_KEYS
+                                                    .contains(&key.as_str())
+                                            })
+                                    ) {
+                                        Some(
+                                            workspace
+                                                .as_ref()
+                                                .and_then(|context| {
+                                                    crate::workspace::load(&context.dir).ok()
+                                                })
+                                                .and_then(|snapshot| {
+                                                    snapshot
+                                                        .state
+                                                        .overrides
+                                                        .get(serde_yaml_ng::Value::from("tun"))
+                                                        .cloned()
+                                                }),
+                                        )
+                                    } else {
+                                        None
+                                    };
+                                    let result = if let Some(context) = &workspace {
+                                        crate::workspace::execute(context, &client, task).await
+                                    } else {
+                                        Err(anyhow!("此操作需要受管理的工作区"))
+                                    };
+                                    match result {
+                                        Ok(snapshot) => {
+                                            snapshot_gen.fetch_add(1, Ordering::AcqRel);
+                                            let restart = previous_tun.is_some_and(|previous| {
+                                                previous
+                                                    != snapshot
+                                                        .state
+                                                        .overrides
+                                                        .get(serde_yaml_ng::Value::from("tun"))
+                                                        .cloned()
+                                            });
+                                            let proxy_state = if let Some(context) = &workspace {
+                                                let host = snapshot
+                                                    .state
+                                                    .preferences
+                                                    .get("proxy_host")
+                                                    .map(String::as_str)
+                                                    .unwrap_or("127.0.0.1");
+                                                let port = snapshot
+                                                    .state
+                                                    .overrides
+                                                    .get(serde_yaml_ng::Value::from("mixed-port"))
+                                                    .and_then(serde_yaml_ng::Value::as_u64)
+                                                    .unwrap_or(context.port as u64)
+                                                    as u16;
+                                                Some(
+                                                    crate::platform::SystemProxy::new(
+                                                        context.dir.clone(),
+                                                    )
+                                                    .status(host, port)
+                                                    .await
+                                                    .unwrap_or("不可用".into()),
+                                                )
+                                            } else {
+                                                None
+                                            };
+                                            let _ = events_tx.send(if restart {
+                                                CoreEvent::WorkspaceRestart(Box::new(snapshot))
+                                            } else {
+                                                CoreEvent::Workspace(Box::new(snapshot))
+                                            });
+                                            if let Some(status) = proxy_state {
+                                                let _ = events_tx
+                                                    .send(CoreEvent::SystemProxyStatus(status));
+                                            }
+                                            let _ = events_tx.send(if automatic {
+                                                CoreEvent::BackgroundNotice("定时更新完成".into())
+                                            } else {
+                                                CoreEvent::Completed(Ok(()))
+                                            });
+                                        }
+                                        Err(error) => {
+                                            let _ = events_tx.send(if automatic {
+                                                CoreEvent::BackgroundNotice(format!(
+                                                    "定时更新失败：{error}"
+                                                ))
+                                            } else {
+                                                CoreEvent::Completed(Err(error.to_string()))
+                                            });
+                                        }
+                                    }
+                                }
+                                command => {
+                                    let mut result =
+                                        client.execute(&command).await.map_err(|e| e.to_string());
+                                    if result.is_ok() && matches!(&command, Command::Select { .. })
+                                    {
+                                        if let Some(context) = &workspace {
+                                            if crate::workspace::load(&context.dir)
+                                                .ok()
+                                                .is_some_and(|s| {
+                                                    s.state
+                                                        .preferences
+                                                        .get("close_connections")
+                                                        .is_some_and(|v| v == "开启")
+                                                })
+                                            {
+                                                result = client
+                                                    .execute(&Command::Close(None))
+                                                    .await
+                                                    .map_err(|e| {
+                                                        format!("节点已切换，但关闭连接失败：{e}")
+                                                    });
+                                            }
+                                        }
+                                    }
+                                    if result.is_err() {
+                                        let _ = events_tx.send(CoreEvent::Completed(result));
+                                        return;
+                                    }
+                                    snapshot_gen.fetch_add(1, Ordering::AcqRel);
+                                    match client.snapshot().await {
+                                        Ok(snapshot) => {
+                                            let _ = events_tx
+                                                .send(CoreEvent::Snapshot(Box::new(snapshot)));
+                                        }
+                                        Err(e) => {
+                                            let _ = events_tx.send(CoreEvent::Offline(e.to_string()));
+                                        }
+                                    }
+                                    let _ = events_tx.send(CoreEvent::Completed(Ok(())));
+                                }
+                            }
+                        })
+                    };
+
+                    loop {
+                        tokio::select! {
+                            _ = stopped.changed() => break,
+                            command = receiver.recv() => {
+                                let Some(command) = command else { break };
+                                match command {
+                                    Command::ApplicationUpdate(task) => {
+                                        if auto_update.as_ref().is_none_or(|t| t.is_finished()) {
+                                            auto_update = Some(tokio::spawn(
+                                                crate::updater::execute(task, events_tx.clone()),
+                                            ));
+                                        }
+                                    }
+                                    Command::PollEvery(value) => {
+                                        poll_every = value.clamp(1, 60);
+                                    }
+                                    Command::ImportProfile { request, url, proxy } => {
+                                        import_tasks.retain(|task| !task.is_finished());
+                                        let tx = events_tx.clone();
+                                        import_tasks.push(tokio::spawn(async move {
+                                            let source = crate::subscriptions::Source {
+                                                name: String::new(),
+                                                url,
+                                                proxy,
+                                            };
+                                            let result = crate::subscriptions::fetch(&source)
+                                                .await
+                                                .map_err(|error| error.to_string());
+                                            let _ = tx.send(CoreEvent::ProfileImported {
+                                                request,
+                                                result,
+                                            });
+                                        }));
+                                    }
+                                    other => {
+                                        if active_cmd.as_ref().is_none_or(|t| t.is_finished())
+                                            && pending_cmds.is_empty()
+                                        {
+                                            active_cmd = Some(spawn_command(other, false));
+                                        } else {
+                                            pending_cmds.push_back((other, false));
+                                        }
+                                    }
+                                }
+                            }
+                            _ = async {
+                                if let Some(handle) = &mut active_cmd {
+                                    let _ = handle.await;
+                                } else {
+                                    std::future::pending::<()>().await;
+                                }
+                            } => {
+                                active_cmd = pending_cmds
+                                    .pop_front()
+                                    .map(|(cmd, automatic)| spawn_command(cmd, automatic));
+                            }
+                            _ = interval.tick() => {
+                                ticks += 1;
+                                if let Some(context) = &workspace {
+                                    if let Ok(state) = crate::workspace::load(&context.dir) {
+                                        let prefs = &state.state.preferences;
+                                        let guard_delay = prefs
+                                            .get("guard_interval")
+                                            .and_then(|s| s.parse::<u64>().ok())
+                                            .unwrap_or(30)
+                                            .max(1);
+                                        let run_guard = prefs
+                                            .get("system_proxy")
+                                            .is_some_and(|s| s == "开启")
+                                            && prefs.get("guard").is_none_or(|s| s == "开启")
+                                            && guard_at.elapsed() >= Duration::from_secs(guard_delay);
+                                        let run_status = ticks.is_multiple_of(3);
+                                        if (run_guard || run_status)
+                                            && status_task.as_ref().is_none_or(|t| t.is_finished())
+                                        {
+                                            if run_guard {
+                                                guard_at = std::time::Instant::now();
+                                            }
+                                            let dir = context.dir.clone();
+                                            let host = prefs
+                                                .get("proxy_host")
+                                                .cloned()
+                                                .unwrap_or_else(|| "127.0.0.1".into());
+                                            let port = state
+                                                .state
+                                                .overrides
+                                                .get(serde_yaml_ng::Value::from("mixed-port"))
+                                                .and_then(serde_yaml_ng::Value::as_u64)
+                                                .unwrap_or(context.port as u64)
+                                                as u16;
+                                            let tx = events_tx.clone();
+                                            status_task = Some(tokio::spawn(async move {
+                                                let proxy =
+                                                    crate::platform::SystemProxy::new(dir.clone());
+                                                if run_guard {
+                                                    let _ = proxy.guard().await;
+                                                }
+                                                if run_status {
+                                                    let status = proxy
+                                                        .status(&host, port)
+                                                        .await
+                                                        .unwrap_or("不可用".into());
+                                                    let _ = tx.send(
+                                                        CoreEvent::SystemProxyStatus(status),
+                                                    );
+                                                    let service =
+                                                        crate::service::status(&dir).await;
+                                                    let _ = tx.send(CoreEvent::ServiceStatus(
+                                                        service,
+                                                    ));
+                                                }
+                                            }));
+                                        }
+                                        if active_cmd.as_ref().is_none_or(|t| t.is_finished())
+                                            && pending_cmds.is_empty()
+                                            && crate::workspace::has_due(&state)
+                                        {
+                                            if let Ok(Some(index)) =
+                                                crate::workspace::due(&context.dir)
+                                            {
+                                                active_cmd = Some(spawn_command(
+                                                    Command::Workspace(
+                                                        crate::workspace::WorkspaceCommand::Refresh(
+                                                            index,
+                                                        ),
+                                                    ),
+                                                    true,
+                                                ));
+                                            }
+                                        }
+                                        let delay = prefs
+                                            .get("delay_interval")
+                                            .and_then(|s| s.parse::<u64>().ok())
+                                            .unwrap_or(300)
+                                            .max(30);
+                                        if prefs
+                                            .get("auto_delay")
+                                            .is_some_and(|v| v == "开启")
+                                            && delay_at.elapsed() >= Duration::from_secs(delay)
+                                            && auto_delay.as_ref().is_none_or(|t| t.is_finished())
+                                        {
+                                            delay_at = std::time::Instant::now();
+                                            let api = client.clone();
+                                            let tx = events_tx.clone();
+                                            let test_url = prefs
+                                                .get("test_url")
+                                                .cloned()
+                                                .unwrap_or(
+                                                    "https://www.gstatic.com/generate_204".into(),
+                                                );
+                                            auto_delay = Some(tokio::spawn(async move {
+                                                if let Ok(value) = api.get(&["proxies"]).await {
+                                                    if let Some(proxies) =
+                                                        value["proxies"].as_object()
+                                                    {
+                                                        let has_non_global = proxies.iter().any(
+                                                            |(name, group)| {
+                                                                name != "GLOBAL"
+                                                                    && !group["hidden"]
+                                                                        .as_bool()
+                                                                        .unwrap_or(false)
+                                                                    && group["type"].as_str()
+                                                                        == Some("Selector")
+                                                            },
+                                                        );
+                                                        for (name, group) in proxies {
+                                                            if group["type"].as_str()
+                                                                == Some("Selector")
+                                                                && !group["hidden"]
+                                                                    .as_bool()
+                                                                    .unwrap_or(false)
+                                                                && (!has_non_global
+                                                                    || name != "GLOBAL")
+                                                            {
+                                                                let _ = api
+                                                                    .execute(&Command::Delay {
+                                                                        group: name.clone(),
+                                                                        url: test_url.clone(),
+                                                                        timeout: 5000,
+                                                                    })
+                                                                    .await;
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                let _ = tx.send(CoreEvent::BackgroundNotice(
+                                                    "自动测速已完成".into(),
+                                                ));
+                                            }));
+                                        }
+                                    }
+                                    if ticks.is_multiple_of(10) {
+                                        let _ = crate::extras::rotate_log(context);
+                                    }
+                                }
+                                if snapshot_task.as_ref().is_none_or(|t| t.is_finished()) {
+                                    let full_poll = ticks.is_multiple_of(poll_every);
+                                    let api = client.clone();
+                                    let tx = events_tx.clone();
+                                    let gen_ref = snapshot_gen.clone();
+                                    let started_gen = gen_ref.load(Ordering::Acquire);
+                                    snapshot_task = Some(tokio::spawn(async move {
+                                        if !full_poll {
+                                            if let Err(error) = api.get(&["version"]).await {
+                                                let _ = tx.send(CoreEvent::Offline(
+                                                    error.to_string(),
+                                                ));
+                                            }
+                                        } else {
+                                            match api.snapshot().await {
+                                                Ok(snapshot) => {
+                                                    if gen_ref.load(Ordering::Acquire)
+                                                        == started_gen
+                                                    {
+                                                        let _ = tx.send(CoreEvent::Snapshot(
+                                                            Box::new(snapshot),
+                                                        ));
+                                                    }
+                                                }
+                                                Err(e) => {
+                                                    let _ = tx.send(CoreEvent::Offline(
+                                                        e.to_string(),
+                                                    ));
+                                                }
+                                            }
+                                        }
+                                    }));
+                                }
+                            }
+                        }
                     }
-                    if let Command::UninstallTunService { password }=&command {
-                        let result=if let Some(context)=&workspace{tokio::select!{_=stopped.changed()=>break,result=crate::service::uninstall_tun_service_with_password(&context.dir,password)=>result}}else{Err(anyhow!("TUN 权限服务需要自管工作区"))};
-                        let _=events_tx.send(CoreEvent::TunServiceUninstalled(result.map_err(|error|error.to_string())));
-                        continue;
+
+                    if let Some(task) = active_cmd {
+                        task.abort();
                     }
-                    if let Command::InstallTunService { password }=&command {
-                        let result=if let Some(context)=&workspace{tokio::select!{_=stopped.changed()=>break,result=crate::service::install_tun_service(&context.dir,password)=>result}}else{Err(anyhow!("TUN 权限服务需要自管工作区"))};
-                        let _=events_tx.send(CoreEvent::TunServiceInstalled(result.map_err(|error|error.to_string())));
-                        continue;
+                    if let Some(task) = snapshot_task {
+                        task.abort();
                     }
-                    if let Command::Extra(task)=command {let result=tokio::select!{_=stopped.changed()=>break,result=crate::extras::execute(task)=>result};match result{Ok(result)=>{let _=events_tx.send(CoreEvent::Extra(result));let _=events_tx.send(CoreEvent::Completed(Ok(())));},Err(error)=>{let _=events_tx.send(CoreEvent::Completed(Err(error.to_string())));}}continue;}
-                    if let Command::Backup(task)=command {
-                        let result=if let Some(context)=&workspace {tokio::select!{_=stopped.changed()=>break,result=crate::backup::execute(context,&client,task)=>result}}else{Err(anyhow!("备份操作需要独立工作区"))};
-                        match result{Ok(result)=>{let _=events_tx.send(CoreEvent::Backups(result));let _=events_tx.send(CoreEvent::Completed(Ok(())));},Err(error)=>{let _=events_tx.send(CoreEvent::Completed(Err(error.to_string())));}}
-                        continue;
+                    if let Some(task) = status_task {
+                        task.abort();
                     }
-                    if let Command::Workspace(task)=command {
-                        let previous_tun=if matches!(&task,crate::workspace::WorkspaceCommand::Settings(values) if values.keys().any(|key|crate::network::TUN_SETTING_KEYS.contains(&key.as_str()))){Some(workspace.as_ref().and_then(|context|crate::workspace::load(&context.dir).ok()).and_then(|snapshot|snapshot.state.overrides.get(serde_yaml_ng::Value::from("tun")).cloned()))}else{None};
-                        let result=if let Some(context)=&workspace{tokio::select!{_=stopped.changed()=>break,result=crate::workspace::execute(context,&client,task)=>result}}else{Err(anyhow!("此操作需要受管理的工作区"))};
-                        match result {Ok(snapshot)=>{let restart=previous_tun.is_some_and(|previous|previous!=snapshot.state.overrides.get(serde_yaml_ng::Value::from("tun")).cloned());let proxy_state=if let Some(context)=&workspace{let host=snapshot.state.preferences.get("proxy_host").map(String::as_str).unwrap_or("127.0.0.1");let port=snapshot.state.overrides.get(serde_yaml_ng::Value::from("mixed-port")).and_then(serde_yaml_ng::Value::as_u64).unwrap_or(context.port as u64)as u16;Some(crate::platform::SystemProxy::new(context.dir.clone()).status(host,port).await.unwrap_or("不可用".into()))}else{None};let _=events_tx.send(if restart{CoreEvent::WorkspaceRestart(Box::new(snapshot))}else{CoreEvent::Workspace(Box::new(snapshot))});if let Some(status)=proxy_state{let _=events_tx.send(CoreEvent::SystemProxyStatus(status));}let _=events_tx.send(if automatic{CoreEvent::BackgroundNotice("定时更新完成".into())}else{CoreEvent::Completed(Ok(()))});},Err(error)=>{let _=events_tx.send(if automatic{CoreEvent::BackgroundNotice(format!("定时更新失败：{error}"))}else{CoreEvent::Completed(Err(error.to_string()))});}}
-                        continue;
+                    for task in import_tasks {
+                        task.abort();
                     }
-                    let result=tokio::select! {_=stopped.changed()=>break,result=client.execute(&command)=>result};
-                    let mut result=result.map_err(|e|e.to_string());
-                    if result.is_ok()&&matches!(&command,Command::Select{..}){if let Some(context)=&workspace{if crate::workspace::load(&context.dir).ok().is_some_and(|s|s.state.preferences.get("close_connections").is_some_and(|v|v=="开启")){result=client.execute(&Command::Close(None)).await.map_err(|e|format!("节点已切换，但关闭连接失败：{e}"));}}}
-                    if result.is_err() {let _=events_tx.send(CoreEvent::Completed(result));continue;}
-                    let snapshot=tokio::select! {_=stopped.changed()=>break,result=client.snapshot()=>result};
-                    match snapshot {Ok(snapshot)=>{let _=events_tx.send(CoreEvent::Snapshot(Box::new(snapshot)));},Err(e)=>{let _=events_tx.send(CoreEvent::Offline(e.to_string()));}}
-                    let _=events_tx.send(CoreEvent::Completed(Ok(())));
-                } else {
-                    if let Some(context)=&workspace{let _=crate::extras::rotate_log(context);}
-                    if !ticks.is_multiple_of(poll_every){if let Err(error)=client.get(&["version"]).await{let _=events_tx.send(CoreEvent::Offline(error.to_string()));}continue;}
-                    let result=tokio::select! {_=stopped.changed()=>break,result=client.snapshot()=>result};
-                    match result {Ok(snapshot)=>{let _=events_tx.send(CoreEvent::Snapshot(Box::new(snapshot)));},Err(e)=>{let _=events_tx.send(CoreEvent::Offline(e.to_string()));}}
-                }
-            }
-            if let Some(task)=auto_delay{task.abort();}
-if let Some(task)=auto_update{task.abort();}
-            log_task.abort();let _=log_task.await;
-        })).context("无法启动内核连接线程")?;
+                    if let Some(task) = auto_delay {
+                        task.abort();
+                    }
+                    if let Some(task) = auto_update {
+                        task.abort();
+                    }
+                    log_task.abort();
+                    let _ = log_task.await;
+                })
+            })
+            .context("无法启动内核连接线程")?;
         Ok(Self {
             commands,
             events,

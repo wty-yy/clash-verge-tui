@@ -13,7 +13,7 @@ use clash_verge_tui::{
 use crossterm::{
     event::{
         self, DisableBracketedPaste, DisableFocusChange, DisableMouseCapture, EnableBracketedPaste,
-        EnableFocusChange, EnableMouseCapture, Event, KeyEventKind,
+        EnableFocusChange, EnableMouseCapture, Event, KeyEventKind, MouseEventKind,
     },
     execute,
     terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
@@ -357,46 +357,55 @@ fn run() -> Result<()> {
     )?;
     let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
     let mut last = Instant::now();
+    let mut last_anim = Instant::now();
+    let mut last_secret_check = Instant::now()
+        .checked_sub(Duration::from_secs(1))
+        .unwrap_or_else(Instant::now);
     let mut redraw = true;
     let mut last_input = Instant::now();
     let mut focused = true;
     let mut light = false;
     while !app.quit {
         if let Some(live) = app.live.as_mut().filter(|l| !l.connected) {
-            if let Some(managed) = live.managed.as_mut() {
-                if let Ok(secret) =
-                    std::fs::read_to_string(app.data_dir.join("core/controller.secret"))
-                {
-                    let secret = secret.trim();
-                    if !secret.is_empty() && secret != managed.secret {
-                        managed.secret = secret.into();
-                        let context = clash_verge_tui::workspace::WorkspaceContext {
-                            dir: app.data_dir.clone(),
-                            binary: managed.binary.clone(),
-                            controller: managed.controller.clone(),
-                            secret: secret.into(),
-                            port: managed.port,
-                        };
-                        worker = Some(Worker::spawn_with_workspace(
-                            CoreClient::new(&live.endpoint, secret.into())?,
-                            Some(context),
-                        )?);
-                        live.pending = false;
-                        live.outbox.clear();
-                        app.status = "控制器密钥已变更，正在重新连接".into();
-                        redraw = true;
+            if last_secret_check.elapsed() >= Duration::from_millis(500) {
+                last_secret_check = Instant::now();
+                if let Some(managed) = live.managed.as_mut() {
+                    if let Ok(secret) =
+                        std::fs::read_to_string(app.data_dir.join("core/controller.secret"))
+                    {
+                        let secret = secret.trim();
+                        if !secret.is_empty() && secret != managed.secret {
+                            managed.secret = secret.into();
+                            let context = clash_verge_tui::workspace::WorkspaceContext {
+                                dir: app.data_dir.clone(),
+                                binary: managed.binary.clone(),
+                                controller: managed.controller.clone(),
+                                secret: secret.into(),
+                                port: managed.port,
+                            };
+                            worker = Some(Worker::spawn_with_workspace(
+                                CoreClient::new(&live.endpoint, secret.into())?,
+                                Some(context),
+                            )?);
+                            live.clear_pending();
+                            live.outbox.clear();
+                            app.status = "控制器密钥已变更，正在重新连接".into();
+                            redraw = true;
+                        }
                     }
                 }
             }
         }
         if let Some(worker) = &worker {
             for event in worker.events.try_iter().take(64) {
-                app.handle_core(event);
-                redraw = true;
+                if app.handle_core(event) {
+                    redraw = true;
+                }
             }
             for event in worker.logs.try_iter().take(300) {
-                app.handle_log(event);
-                redraw = true;
+                if app.handle_log(event) {
+                    redraw = true;
+                }
             }
             let commands = std::mem::take(&mut app.live.as_mut().unwrap().outbox);
             for command in commands {
@@ -405,17 +414,20 @@ fn run() -> Result<()> {
                     clash_verge_tui::core::Command::ApplicationUpdate(_)
                 );
                 if let Err(error) = worker.send(command) {
-                    app.handle_core(if update {
+                    if app.handle_core(if update {
                         CoreEvent::ApplicationUpdate(clash_verge_tui::updater::Event::Finished(
                             Err(error.to_string()),
                         ))
                     } else {
                         CoreEvent::Completed(Err(error.to_string()))
-                    });
+                    }) {
+                        redraw = true;
+                    }
                 }
             }
         }
         if app.restart_core {
+            terminal.draw(|f| ui::draw(f, &mut app))?;
             if let Err(error) =
                 restart_after_tun(&runtime, &args, &mut app, &mut worker, &mut managed_core)
             {
@@ -447,24 +459,41 @@ fn run() -> Result<()> {
                 light = desired;
             }
         }
+        let animating = app.is_animating();
+        if animating {
+            if last_anim.elapsed() >= clash_verge_tui::live::SPINNER_INTERVAL {
+                app.anim_tick = app.anim_tick.wrapping_add(1);
+                last_anim = Instant::now();
+                redraw = true;
+            }
+        } else {
+            last_anim = Instant::now();
+        }
         if redraw && (!light || focused) {
             terminal.draw(|f| ui::draw(f, &mut app))?;
             redraw = false;
         }
-        if event::poll(Duration::from_millis(50))? {
-            redraw = true;
-            let input = event::read()?;
-            if !matches!(input, Event::FocusLost) {
-                last_input = Instant::now();
-            }
-            match input {
-                Event::FocusLost => focused = false,
-                Event::FocusGained => focused = true,
-                Event::Key(key) if key.kind != KeyEventKind::Release => app.key(key),
-                Event::Mouse(mouse) => app.mouse(mouse),
-                Event::Paste(text) => app.paste(&text),
-                Event::Resize(_, _) => app.cancel_pending_click(),
-                _ => {}
+        let poll_timeout = if animating {
+            Duration::from_millis(16)
+        } else {
+            Duration::from_millis(50)
+        };
+        if event::poll(poll_timeout)? {
+            let mut processed = 0usize;
+            let batch_start = Instant::now();
+            loop {
+                let input = event::read()?;
+                if apply_input_event(&mut app, input, &mut focused, &mut last_input) {
+                    redraw = true;
+                }
+                processed += 1;
+                if app.quit
+                    || processed >= 64
+                    || batch_start.elapsed() >= Duration::from_millis(8)
+                    || !event::poll(Duration::ZERO)?
+                {
+                    break;
+                }
             }
         }
         let interval = app
@@ -534,6 +563,55 @@ fn run() -> Result<()> {
         print_background_notice(&app.data_dir, false);
     }
     Ok(())
+}
+
+fn apply_input_event(
+    app: &mut App,
+    input: Event,
+    focused: &mut bool,
+    last_input: &mut Instant,
+) -> bool {
+    match input {
+        Event::FocusLost => {
+            let changed = *focused;
+            *focused = false;
+            changed
+        }
+        Event::FocusGained => {
+            let changed = !*focused;
+            *focused = true;
+            *last_input = Instant::now();
+            changed
+        }
+        Event::Key(key) if key.kind != KeyEventKind::Release => {
+            *last_input = Instant::now();
+            app.key(key);
+            true
+        }
+        Event::Mouse(mouse) => match mouse.kind {
+            MouseEventKind::Moved | MouseEventKind::Up(_) => false,
+            MouseEventKind::Drag(_) => {
+                app.mouse(mouse);
+                false
+            }
+            _ => {
+                *last_input = Instant::now();
+                app.mouse(mouse);
+                true
+            }
+        },
+        Event::Paste(text) => {
+            *last_input = Instant::now();
+            app.paste(&text);
+            true
+        }
+        Event::Resize(_, _) => {
+            *last_input = Instant::now();
+            app.cancel_pending_click();
+            true
+        }
+        _ => false,
+    }
 }
 
 fn print_background_notice(dir: &std::path::Path, started: bool) {
@@ -655,7 +733,7 @@ fn restart_core_once(
         let live = app.live.as_mut().context("TUN 重启缺少真实内核状态")?;
         live.endpoint = endpoint;
         live.connected = false;
-        live.pending = false;
+        live.clear_pending();
         live.outbox.clear();
         live.managed = Some(ManagedSettings {
             controller: context.controller,
@@ -696,7 +774,7 @@ fn snapshot(args: &Args, page: &str) -> Result<()> {
         app.sync_language();
     }
     if page == "home-update" || page == "home-download" {
-        app.application_update.latest = Some(semver::Version::new(1, 8, 0));
+        app.application_update.latest = Some(semver::Version::new(9, 0, 0));
         app.application_update.phase = if page == "home-update" {
             clash_verge_tui::updater::Phase::Available
         } else {
