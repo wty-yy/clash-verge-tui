@@ -355,3 +355,11 @@
 - 功能完备性修复：`设置 → 关于` 新增「检查更新」实时状态行（支持 Enter 检查/下载安装/重启生效）、接通 `enhance` 全局增强开关、修复实时模式 `订阅 → 配置增强` 与 `日志` 工具栏、保留窄屏 `规则` 复选框列、修复表单报错遮挡与人类可读时间戳及键盘边界用例
 - `sh -n scripts/install.sh`、14 项安装脚本测试、18 项镜像 Worker 测试、`cargo fmt --check`、`cargo clippy --locked --all-targets -- -D warnings`、`cargo test --locked`（151 项通过）、`cargo build --locked --release` 及 72 组 `--snapshot` 矩阵与真实 PTY 验证全部通过；另使用本次实际归档运行发行包更新器 ignored 测试通过
 - x86_64 musl 静态构建与 `scripts/package-linux.sh` 打包通过，临时 HOME 经 `scripts/test-release.py` 安装 `1.8.0` 并完成 Mihomo `v1.19.34` 启动、离线 GeoSite 校验、私有权限、损坏修复与退出清理；本次未在本地执行 aarch64 原生构建/运行，远端 CI 与发布结果单独记录
+
+### v1.8.0 正式发布验收 · 2026-12-01
+
+- 发布代码 `cdd881d` 与注释标签 `v1.8.0`；[master CI](https://github.com/wty-yy/clash-verge-tui/actions/runs/46682110344)、[标签 CI](https://github.com/wty-yy/clash-verge-tui/actions/runs/46682110761)、[Release](https://github.com/wty-yy/clash-verge-tui/actions/runs/46682110945) 全部 success
+- 双架构完成原生 musl 构建、静态链接检查与 Ubuntu 20.04 容器安装验证；[发行页](https://github.com/wty-yy/clash-verge-tui/releases/tag/v1.8.0) 包含 x86_64 / aarch64 组合包、对应两个 SHA-256 文件和 `install.sh`
+- 两个公开组合包重新下载后 SHA-256 与版本清单校验通过（应用 `1.8.0` / Mihomo `1.19.34` 与对应架构），发行版安装脚本与仓库一致
+- 公开 x86_64 组合包在临时 HOME 中通过实际安装、Mihomo `v1.19.34` 启动、离线 GeoSite 校验、配置权限、退出清理与损坏内核/数据修复；未操作当前用户实际代理或 TUN
+- 镜像 `/latest-version` 返回 `v1.8.0`，`/install.sh` 的 `release_version` 为 `v1.8.0`
