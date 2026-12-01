@@ -338,3 +338,11 @@
 - `sh -n scripts/install.sh`、14 项安装脚本回归、18 项镜像 Worker 回归、`cargo fmt --check`、`cargo clippy --locked --all-targets -- -D warnings`、`cargo test --locked`（137 项通过）与 `cargo build --locked --release` 通过；另使用本次实际归档单独运行发行包更新器 ignored 测试通过
 - x86_64 musl 静态构建与 `scripts/package-linux.sh` 打包通过，TUI 与内核均通过静态链接检查；临时 HOME 中经实际安装脚本安装 `1.7.2`，Mihomo `v1.19.34` 诊断、离线 GeoSite 校验、私有权限、退出清理、损坏内核/数据修复与快照全部通过；规范化后的嵌套自动优选订阅通过 Mihomo `v1.19.34 -t` 校验
 - 版本同步为 `1.7.2`（Cargo 清单、锁文件与安装脚本）；本次未在本地执行 aarch64 原生构建/运行，远端 CI 与发布结果单独记录
+
+### v1.7.2 正式发布验收 · 2026-12-01
+
+- 发布代码 `e41f390` 与注释标签 `v1.7.2`；[master CI](https://github.com/wty-yy/clash-verge-tui/actions/runs/46648119995)、[标签 CI](https://github.com/wty-yy/clash-verge-tui/actions/runs/46648119987)、[Release](https://github.com/wty-yy/clash-verge-tui/actions/runs/46648120213) 全部 success
+- 双架构完成原生 musl 构建、静态链接检查与 Ubuntu 20.04 容器安装验证；[发行页](https://github.com/wty-yy/clash-verge-tui/releases/tag/v1.7.2) 包含 x86_64 / aarch64 组合包、对应两个 SHA-256 文件和 `install.sh`
+- 两个公开组合包重新下载后 SHA-256 与版本清单校验通过（应用 `1.7.2` / Mihomo `1.19.34` 与对应架构），发行版安装脚本与仓库一致
+- 公开 x86_64 组合包在临时 HOME 中通过实际安装、Mihomo `v1.19.34` 启动、离线 GeoSite 校验、配置权限、退出清理与损坏内核/数据修复；未操作当前用户实际代理或 TUN
+- 镜像 `/latest-version` 返回 `v1.7.2`，`/install.sh` 的 `release_version` 为 `v1.7.2`
