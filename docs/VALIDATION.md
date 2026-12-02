@@ -370,3 +370,11 @@
 - 新增 `open_waits_for_core_lock_and_attaches_to_started_unix_controller` 与 `wait_ready_waits_until_secret_and_unix_socket_appear` 回归测试，补齐新增错误文案三语翻译
 - `sh -n scripts/install.sh`、14 项安装脚本测试、18 项镜像 Worker 测试、`cargo fmt --check`、`cargo clippy --locked --all-targets -- -D warnings`、`cargo test --locked`（153 项通过）、`cargo build --locked --release` 与真实归档更新器 ignored 测试全部通过
 - x86_64 musl 静态构建与 `scripts/package-linux.sh` 打包通过，临时 HOME 经 `scripts/test-release.py` 安装 `1.8.1` 并完成 Mihomo `v1.19.34` 启动、离线 GeoSite 校验、私有权限、损坏修复与退出清理；远端 CI 与发布结果单独记录
+
+### v1.8.1 正式发布验收 · 2026-12-02
+
+- 发布代码 `ee385b5` 与注释标签 `v1.8.1`；[master CI](https://github.com/wty-yy/clash-verge-tui/actions/runs/46821542492)、[标签 CI](https://github.com/wty-yy/clash-verge-tui/actions/runs/46821542732)、[Release](https://github.com/wty-yy/clash-verge-tui/actions/runs/46821542769)（ARM 镜像同步抖动重跑后）全部 success
+- 双架构完成原生 musl 构建、静态链接检查与 Ubuntu 20.04 容器安装验证；[发行页](https://github.com/wty-yy/clash-verge-tui/releases/tag/v1.8.1) 包含 x86_64 / aarch64 组合包、对应两个 SHA-256 文件和 `install.sh`
+- 两个公开组合包重新下载后 SHA-256 与版本清单校验通过（应用 `1.8.1` / Mihomo `1.19.34` 与对应架构），发行版安装脚本与仓库一致
+- 公开 x86_64 组合包在临时 HOME 中通过实际安装、Mihomo `v1.19.34` 启动、离线 GeoSite 校验、配置权限、退出清理与损坏内核/数据修复
+- 镜像 `/latest-version` 返回 `v1.8.1`，`/install.sh` 的 `release_version` 为 `v1.8.1`
