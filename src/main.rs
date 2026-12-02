@@ -236,13 +236,23 @@ fn run() -> Result<()> {
             bail!("Profile numbers start at 1");
         }
         let source = runtime.block_on(core_manager::ensure(&dir, args.core.as_deref()))?;
-        let running = runtime.block_on(clash_verge_tui::service::open(
-            &dir,
-            &source,
-            args.mixed_port,
-            args.controller_port,
-            args.profile.map(|number| number - 1),
-        ))?;
+        let running = if args.daemon {
+            runtime.block_on(clash_verge_tui::service::open_daemon(
+                &dir,
+                &source,
+                args.mixed_port,
+                args.controller_port,
+                args.profile.map(|number| number - 1),
+            ))?
+        } else {
+            runtime.block_on(clash_verge_tui::service::open(
+                &dir,
+                &source,
+                args.mixed_port,
+                args.controller_port,
+                args.profile.map(|number| number - 1),
+            ))?
+        };
         let managed = ManagedSettings {
             controller: running.context.controller,
             secret: running.context.secret.clone(),
@@ -333,7 +343,7 @@ fn run() -> Result<()> {
                 if app.live.as_ref().unwrap().connected {let _=subscriptions::private_write(&app.data_dir.join("daemon.ready"),std::process::id().to_string().as_bytes());}else{let _=std::fs::remove_file(app.data_dir.join("daemon.ready"));}
                 if !app.live.as_ref().unwrap().connected {
                     if managed_core.as_mut().is_some_and(|core|!core.is_running()){managed_core.take();}
-                    if managed_core.is_none(){if let Ok(source)=core_manager::ensure(&app.data_dir,args.core.as_deref()).await{if let Ok(running)=clash_verge_tui::service::open(&app.data_dir,&source,args.mixed_port,args.controller_port,None).await{let context=running.context;worker=Some(Worker::spawn_with_workspace(CoreClient::new(&running.endpoint,context.secret.clone())?,Some(context.clone()))?);app=App::new_live(context.dir.clone(),running.endpoint,running.profiles,running.active,Some(ManagedSettings{controller:context.controller,secret:context.secret,port:context.port,binary:context.binary}))?;managed_core=running.child;app.owns_core=managed_core.is_some();}}}
+                    if managed_core.is_none(){if let Ok(source)=core_manager::ensure(&app.data_dir,args.core.as_deref()).await{if let Ok(running)=clash_verge_tui::service::open_daemon(&app.data_dir,&source,args.mixed_port,args.controller_port,None).await{let context=running.context;worker=Some(Worker::spawn_with_workspace(CoreClient::new(&running.endpoint,context.secret.clone())?,Some(context.clone()))?);app=App::new_live(context.dir.clone(),running.endpoint,running.profiles,running.active,Some(ManagedSettings{controller:context.controller,secret:context.secret,port:context.port,binary:context.binary}))?;managed_core=running.child;app.owns_core=managed_core.is_some();}}}
                 }
             }
             Ok::<(),anyhow::Error>(())
@@ -547,7 +557,10 @@ fn run() -> Result<()> {
     drop(managed_core);
     if app.restart_app {
         if attached {
-            runtime.block_on(clash_verge_tui::service::action(&app.data_dir, "restart"))?;
+            runtime.block_on(async {
+                clash_verge_tui::service::action(&app.data_dir, "restart").await?;
+                clash_verge_tui::service::wait_ready(&app.data_dir).await
+            })?;
         }
         if let clash_verge_tui::updater::Phase::Installed(executable) =
             &app.application_update.phase

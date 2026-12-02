@@ -189,18 +189,54 @@ pub async fn status(dir: &Path) -> String {
         .unwrap_or("not-installed".into())
 }
 pub async fn wait_ready(dir: &Path) -> Result<()> {
+    wait_ready_for(dir, Duration::from_secs(60), false).await
+}
+async fn wait_ready_for(dir: &Path, timeout: Duration, require_service: bool) -> Result<()> {
     let endpoint = format!("unix://{}", dir.join("core/controller.sock").display());
-    let secret = std::fs::read_to_string(dir.join("core/controller.secret"))?;
-    let client = crate::core::CoreClient::new(&endpoint, secret.trim().into())?;
     let start = std::time::Instant::now();
     loop {
-        if client.get(&["version"]).await.is_ok() {
-            return Ok(());
+        if let Ok(secret) = std::fs::read_to_string(dir.join("core/controller.secret")) {
+            let secret = secret.trim();
+            if !secret.is_empty() {
+                if let Ok(client) = crate::core::CoreClient::new(&endpoint, secret.into()) {
+                    if client.get(&["version"]).await.is_ok() {
+                        return Ok(());
+                    }
+                }
+            }
         }
-        if start.elapsed() > Duration::from_secs(60) {
+        if start.elapsed() > timeout {
             bail!("自管服务重启后内核未就绪");
         }
-        tokio::time::sleep(Duration::from_millis(200)).await;
+        if require_service && !matches!(status(dir).await.as_str(), "active" | "activating") {
+            bail!("自管服务未运行");
+        }
+        tokio::time::sleep(Duration::from_millis(150)).await;
+    }
+}
+struct CoreStartLock(std::fs::File);
+impl CoreStartLock {
+    async fn acquire(dir: &Path) -> Result<Self> {
+        let path = dir.join("core.lock");
+        tokio::task::spawn_blocking(move || -> Result<Self> {
+            let mut options = std::fs::OpenOptions::new();
+            options.create(true).read(true).write(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o600);
+            }
+            let file = options.open(&path)?;
+            fs2::FileExt::lock_exclusive(&file)?;
+            Ok(Self(file))
+        })
+        .await
+        .map_err(|_| anyhow!("等待内核启动锁失败"))?
+    }
+}
+impl Drop for CoreStartLock {
+    fn drop(&mut self) {
+        let _ = fs2::FileExt::unlock(&self.0);
     }
 }
 pub async fn install(dir: &Path, enabled: bool) -> Result<()> {
@@ -295,12 +331,97 @@ pub struct RunningCore {
     pub active: usize,
     pub profiles: Vec<crate::subscriptions::StoredProfile>,
 }
+async fn attach_running(
+    dir: &Path,
+    port: Option<u16>,
+    active: usize,
+    old_active: usize,
+    profile: Option<usize>,
+    state: &mut crate::workspace::WorkspaceSnapshot,
+) -> Result<Option<RunningCore>> {
+    use crate::{core::CoreClient, workspace};
+    let endpoint = format!("unix://{}", dir.join("core/controller.sock").display());
+    let Ok(secret) = std::fs::read_to_string(dir.join("core/controller.secret")) else {
+        return Ok(None);
+    };
+    let Ok(client) = CoreClient::new(&endpoint, secret.trim().into()) else {
+        return Ok(None);
+    };
+    let Ok(config) = client.get(&["configs"]).await else {
+        return Ok(None);
+    };
+    let running_version = client
+        .get(&["version"])
+        .await
+        .ok()
+        .and_then(|value| value["version"].as_str().map(str::to_owned));
+    let expected_version = format!("v{}", crate::core_manager::MIHOMO_VERSION);
+    if running_version.as_deref() != Some(expected_version.as_str()) {
+        bail!(
+            "运行中的内核不是 v{}；请执行 clash-verge-tui --service restart",
+            crate::core_manager::MIHOMO_VERSION
+        );
+    }
+    let actual_port = config["mixed-port"]
+        .as_u64()
+        .unwrap_or(crate::network::DEFAULT_MIXED_PORT as u64) as u16;
+    if port.is_some_and(|p| p != actual_port) {
+        bail!("已有内核正在运行，停止服务后再更改启动端口");
+    }
+    let port = actual_port;
+    let saved: serde_yaml_ng::Value = std::fs::read_to_string(dir.join("core/config.yaml"))
+        .ok()
+        .and_then(|s| serde_yaml_ng::from_str(&s).ok())
+        .unwrap_or_default();
+    let controller = saved["external-controller"].as_str().unwrap_or("").into();
+    let context = workspace::WorkspaceContext {
+        dir: dir.to_path_buf(),
+        binary: dir.join("core/mihomo"),
+        controller,
+        secret: secret.trim().into(),
+        port,
+    };
+    if profile.is_some() && active != old_active {
+        *state = workspace::execute(
+            &context,
+            &client,
+            workspace::WorkspaceCommand::Select(active),
+        )
+        .await?;
+    }
+    Ok(Some(RunningCore {
+        child: None,
+        context,
+        endpoint,
+        active: state.active,
+        profiles: state.profiles.clone(),
+    }))
+}
 pub async fn open(
     dir: &Path,
     binary: &Path,
     port: Option<u16>,
     controller_port: Option<u16>,
     profile: Option<usize>,
+) -> Result<RunningCore> {
+    open_with_mode(dir, binary, port, controller_port, profile, true).await
+}
+pub async fn open_daemon(
+    dir: &Path,
+    binary: &Path,
+    port: Option<u16>,
+    controller_port: Option<u16>,
+    profile: Option<usize>,
+) -> Result<RunningCore> {
+    open_with_mode(dir, binary, port, controller_port, profile, false).await
+}
+async fn open_with_mode(
+    dir: &Path,
+    binary: &Path,
+    port: Option<u16>,
+    controller_port: Option<u16>,
+    profile: Option<usize>,
+    wait_service: bool,
 ) -> Result<RunningCore> {
     use crate::{
         core::CoreClient,
@@ -316,60 +437,30 @@ pub async fn open(
         bail!("订阅编号不存在");
     }
     state.active = active;
-    let endpoint = format!("unix://{}", dir.join("core/controller.sock").display());
-    if let Ok(secret) = std::fs::read_to_string(dir.join("core/controller.secret")) {
-        if let Ok(client) = CoreClient::new(&endpoint, secret.trim().into()) {
-            if let Ok(config) = client.get(&["configs"]).await {
-                let running_version = client
-                    .get(&["version"])
-                    .await
-                    .ok()
-                    .and_then(|value| value["version"].as_str().map(str::to_owned));
-                let expected_version = format!("v{}", crate::core_manager::MIHOMO_VERSION);
-                if running_version.as_deref() != Some(expected_version.as_str()) {
-                    bail!(
-                        "运行中的内核不是 v{}；请执行 clash-verge-tui --service restart",
-                        crate::core_manager::MIHOMO_VERSION
-                    );
-                }
-                let actual_port = config["mixed-port"]
-                    .as_u64()
-                    .unwrap_or(crate::network::DEFAULT_MIXED_PORT as u64)
-                    as u16;
-                if port.is_some_and(|p| p != actual_port) {
-                    bail!("已有内核正在运行，停止服务后再更改启动端口");
-                }
-                let port = actual_port;
-                let saved: serde_yaml_ng::Value =
-                    std::fs::read_to_string(dir.join("core/config.yaml"))
-                        .ok()
-                        .and_then(|s| serde_yaml_ng::from_str(&s).ok())
-                        .unwrap_or_default();
-                let controller = saved["external-controller"].as_str().unwrap_or("").into();
-                let context = workspace::WorkspaceContext {
-                    dir: dir.clone(),
-                    binary: dir.join("core/mihomo"),
-                    controller,
-                    secret: secret.trim().into(),
-                    port,
-                };
-                if profile.is_some() && active != old_active {
-                    state = workspace::execute(
-                        &context,
-                        &client,
-                        workspace::WorkspaceCommand::Select(active),
-                    )
-                    .await?;
-                }
-                return Ok(RunningCore {
-                    child: None,
-                    context,
-                    endpoint,
-                    active: state.active,
-                    profiles: state.profiles,
-                });
-            }
-        }
+    if let Some(running) =
+        attach_running(&dir, port, active, old_active, profile, &mut state).await?
+    {
+        return Ok(running);
+    }
+    // When a background systemd service is active/activating (e.g. right after
+    // an in-app update restart), wait for its core to bind controller.sock
+    // before acquiring the startup lock so the foreground TUI attaches instead
+    // of racing to spawn a duplicate mihomo on a fallback port.
+    if wait_service && matches!(status(&dir).await.as_str(), "active" | "activating") {
+        let _ = wait_ready_for(&dir, Duration::from_secs(15), true).await;
+    }
+    let _start_lock = CoreStartLock::acquire(&dir).await?;
+    state = workspace::load(&dir)?;
+    let old_active = state.active;
+    let active = profile.unwrap_or(state.active);
+    if !state.profiles.is_empty() && active >= state.profiles.len() {
+        bail!("订阅编号不存在");
+    }
+    state.active = active;
+    if let Some(running) =
+        attach_running(&dir, port, active, old_active, profile, &mut state).await?
+    {
+        return Ok(running);
     }
     if let Some(script) = state
         .state
@@ -894,6 +985,8 @@ pub fn ensure_tun_disabled(dir: &Path) -> Result<()> {
 #[cfg(test)]
 mod tun_tests {
     use super::{path_directive, tun_capability_output, tun_helper_failure};
+    #[cfg(unix)]
+    use std::path::PathBuf;
 
     #[test]
     fn parses_libcap_getcap_output() {
@@ -918,5 +1011,111 @@ mod tun_tests {
             tun_helper_failure("Error: systemd TUN 权限服务操作失败\n"),
             "systemd TUN 权限服务操作失败"
         );
+    }
+
+    #[cfg(unix)]
+    async fn spawn_unix_controller(
+        sock: PathBuf,
+        secret: String,
+        port: u16,
+    ) -> tokio::task::JoinHandle<()> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::UnixListener::bind(&sock).unwrap();
+        let expected_version = format!("v{}", crate::core_manager::MIHOMO_VERSION);
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    break;
+                };
+                let secret = secret.clone();
+                let expected_version = expected_version.clone();
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 4096];
+                    let Ok(n) = stream.read(&mut buf).await else {
+                        return;
+                    };
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let first = req.lines().next().unwrap_or("");
+                    let path = first.split_whitespace().nth(1).unwrap_or("/");
+                    let auth_ok = req.to_ascii_lowercase().contains(&format!(
+                        "authorization: bearer {}",
+                        secret.to_ascii_lowercase()
+                    ));
+                    let (status, body) = if !auth_ok {
+                        ("401 Unauthorized", "{}".to_string())
+                    } else if path.starts_with("/version") {
+                        (
+                            "200 OK",
+                            format!("{{\"meta\":true,\"version\":\"{expected_version}\"}}"),
+                        )
+                    } else if path.starts_with("/configs") {
+                        (
+                            "200 OK",
+                            format!("{{\"mixed-port\":{port},\"mode\":\"rule\"}}"),
+                        )
+                    } else {
+                        ("404 Not Found", "{}".to_string())
+                    };
+                    let response = format!(
+                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = stream.write_all(response.as_bytes()).await;
+                });
+            }
+        })
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn open_waits_for_core_lock_and_attaches_to_started_unix_controller() {
+        let dir = tempfile::tempdir().unwrap();
+        let core_dir = dir.path().join("core");
+        std::fs::create_dir_all(&core_dir).unwrap();
+        let lock = super::CoreStartLock::acquire(dir.path()).await.unwrap();
+        let dir_path = dir.path().to_path_buf();
+        let fake_bin = dir_path.join("nonexistent-mihomo");
+        let opener = tokio::spawn(async move {
+            super::open_with_mode(&dir_path, &fake_bin, None, None, None, false).await
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+        assert!(
+            !opener.is_finished(),
+            "open must wait while core.lock is held"
+        );
+        std::fs::write(core_dir.join("controller.secret"), "fixture-secret").unwrap();
+        let server = spawn_unix_controller(
+            core_dir.join("controller.sock"),
+            "fixture-secret".into(),
+            7899,
+        )
+        .await;
+        drop(lock);
+        let running = opener.await.unwrap().unwrap();
+        assert!(
+            running.child.is_none(),
+            "second caller must attach instead of spawning a duplicate core"
+        );
+        assert_eq!(running.context.port, 7899);
+        server.abort();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn wait_ready_waits_until_secret_and_unix_socket_appear() {
+        let dir = tempfile::tempdir().unwrap();
+        let core_dir = dir.path().join("core");
+        std::fs::create_dir_all(&core_dir).unwrap();
+        let dir_path = dir.path().to_path_buf();
+        let waiter = tokio::spawn(async move {
+            super::wait_ready_for(&dir_path, std::time::Duration::from_secs(3), false).await
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+        std::fs::write(core_dir.join("controller.secret"), "late-secret").unwrap();
+        let server =
+            spawn_unix_controller(core_dir.join("controller.sock"), "late-secret".into(), 7899)
+                .await;
+        waiter.await.unwrap().unwrap();
+        server.abort();
     }
 }

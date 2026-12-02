@@ -4,6 +4,10 @@
 
 See the [feature mapping](docs/FEATURES.md) for planned work.
 
+## v1.8.1 · 2026-12-02
+
+1. Prevent duplicate `mihomo` launches and port-fallback collisions during in-app update restarts or concurrent launches: wait for the restarted systemd user service to become ready before `exec`ing the updated TUI, wait for an active/activating background service before spawning a foreground core, and serialize core startup with a dedicated `core.lock`
+
 ## v1.8.0 · 2026-12-01
 
 1. Beautify dark and light themes across all 8 pages with semantic palette colors, aligned quick controls, bold 1-line table headers, latency/log/rule/unlock color hierarchy, keycap toolbar styling, right-sized modals, cleaner sidebar header, and fixed `60×18` narrow Home layout

@@ -3878,5 +3878,13 @@
   "Clash Verge TUI v{}\n\n当前为演示模式，不执行在线检查或下载应用更新。\n无参数启动后可在此按 Enter 检查并安装新版本。": [
     "Clash Verge TUI v{}\n\nDemo mode does not check or download application updates.\nLaunch without --demo to check and install official releases here.",
     "Clash Verge TUI v{}\n\n目前為演示模式，不執行線上檢查或下載應用程式更新。\n無參數啟動後可在此按 Enter 檢查並安裝新版本。"
+  ],
+  "等待内核启动锁失败": [
+    "Failed waiting for the core startup lock",
+    "等待核心啟動鎖失敗"
+  ],
+  "自管服务未运行": [
+    "Managed service is not running",
+    "自管服務未執行"
   ]
 }

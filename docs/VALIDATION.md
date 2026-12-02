@@ -363,3 +363,10 @@
 - 两个公开组合包重新下载后 SHA-256 与版本清单校验通过（应用 `1.8.0` / Mihomo `1.19.34` 与对应架构），发行版安装脚本与仓库一致
 - 公开 x86_64 组合包在临时 HOME 中通过实际安装、Mihomo `v1.19.34` 启动、离线 GeoSite 校验、配置权限、退出清理与损坏内核/数据修复；未操作当前用户实际代理或 TUN
 - 镜像 `/latest-version` 返回 `v1.8.0`，`/install.sh` 的 `release_version` 为 `v1.8.0`
+
+### v1.8.1 本地验证 · 2026-12-02
+
+- 修复应用内更新重启及并发启动双开 `mihomo` 竞态：附着态 `restart_app` 重启后台服务后先 `wait_ready()` 等待 `core/controller.sock` 就绪再 `exec` 新版 TUI；前台 `service::open()` 在检测到 `active`/`activating` 后台服务时先等待就绪；新增独立 `core.lock` 串行锁避免与 `workspace.lock` 死锁并防止双进程并发覆盖 `controller.sock` 与顺延端口
+- 新增 `open_waits_for_core_lock_and_attaches_to_started_unix_controller` 与 `wait_ready_waits_until_secret_and_unix_socket_appear` 回归测试，补齐新增错误文案三语翻译
+- `sh -n scripts/install.sh`、14 项安装脚本测试、18 项镜像 Worker 测试、`cargo fmt --check`、`cargo clippy --locked --all-targets -- -D warnings`、`cargo test --locked`（153 项通过）、`cargo build --locked --release` 与真实归档更新器 ignored 测试全部通过
+- x86_64 musl 静态构建与 `scripts/package-linux.sh` 打包通过，临时 HOME 经 `scripts/test-release.py` 安装 `1.8.1` 并完成 Mihomo `v1.19.34` 启动、离线 GeoSite 校验、私有权限、损坏修复与退出清理；远端 CI 与发布结果单独记录
