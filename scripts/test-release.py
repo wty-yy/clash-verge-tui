@@ -84,6 +84,7 @@ with tempfile.TemporaryDirectory(prefix='cvt-release-test-') as directory:
         assert (workspace / 'workspace-state.json').stat().st_mode & 0o777 == 0o600
         saved = json.loads((workspace / 'workspace-state.json').read_text())
         assert saved['state']['overrides']['mode'] == 'rule'
+        assert saved['state']['overrides']['unified-delay'] is True
         dns = saved['state']['overrides']['dns']
         assert dns['enable'] is True and dns['enhanced-mode'] == 'fake-ip'
         assert dns['nameserver'] == ['https://223.5.5.5/dns-query', 'https://1.12.12.12/dns-query']

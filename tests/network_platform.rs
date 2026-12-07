@@ -14,6 +14,7 @@ fn runtime_dns_defaults_match_the_settings_form() {
     network::apply(&mut overrides, &fields).unwrap();
     let config = serde_yaml_ng::Value::Mapping(overrides);
     assert_eq!(config["mode"], "rule");
+    assert_eq!(config["unified-delay"], true);
     assert_eq!(config["dns"]["enable"], true);
     assert_eq!(config["dns"]["enhanced-mode"], "fake-ip");
     assert_eq!(config["dns"]["respect-rules"], false);

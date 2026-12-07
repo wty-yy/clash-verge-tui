@@ -378,3 +378,11 @@
 - 两个公开组合包重新下载后 SHA-256 与版本清单校验通过（应用 `1.8.1` / Mihomo `1.19.34` 与对应架构），发行版安装脚本与仓库一致
 - 公开 x86_64 组合包在临时 HOME 中通过实际安装、Mihomo `v1.19.34` 启动、离线 GeoSite 校验、配置权限、退出清理与损坏内核/数据修复
 - 镜像 `/latest-version` 返回 `v1.8.1`，`/install.sh` 的 `release_version` 为 `v1.8.1`
+
+### v1.8.2 本地验证 · 2026-12-07
+
+- 修复 Mihomo `unified-delay` 默认未写入运行配置导致延迟测速计入完整握手（约 4–6 RTT）的问题：将 `unified_delay: "开启"` 纳入 `network::default_runtime_fields()` 与 `settings.rs` 对齐，并将 `RUNTIME_DEFAULTS_VERSION` 升级至 `"2"`
+- `workspace::apply_runtime_defaults` 改为按版本号分段迁移，已有 v1 工作区（及旧备份恢复）在不覆盖用户自定义 `mode` / `dns` / 端口 / TUN 且保留显式 `unified-delay: false` 退出的前提下自动启用 `unified-delay: true`
+- 新增 `v1_workspace_migrates_unified_delay_without_resetting_user_settings` 回归测试，并在 `tests/network_platform.rs`、`tests/workspace.rs` 与 `scripts/test-release.py` 补齐 `unified-delay: true` 断言
+- `sh -n scripts/install.sh`、14 项安装脚本测试、18 项镜像 Worker 测试、`cargo fmt --check`、`cargo clippy --locked --all-targets -- -D warnings`、`cargo test --locked`（154 项通过）、`cargo build --locked --release` 与真实归档更新器 ignored 测试全部通过
+- x86_64 musl 静态构建与 `scripts/package-linux.sh` 打包通过，临时 HOME 经 `scripts/test-release.py` 安装 `1.8.2` 并完成 Mihomo `v1.19.34` 启动、`unified-delay: true` 清单校验、离线 GeoSite 校验、私有权限、损坏修复与退出清理；远端 CI 与发布结果单独记录

@@ -139,16 +139,32 @@ fn apply_runtime_defaults(snapshot: &mut WorkspaceSnapshot) -> Result<()> {
         .preferences
         .entry("auto_launch".into())
         .or_insert_with(|| "开启".into());
-    if snapshot
+    let version = snapshot
         .state
         .preferences
         .get("runtime_defaults_version")
-        .map(String::as_str)
-        != Some(crate::network::RUNTIME_DEFAULTS_VERSION)
-    {
+        .and_then(|v| v.parse::<u32>().ok())
+        .unwrap_or(0);
+    if version < 1 {
         let fields = crate::network::default_runtime_fields();
         crate::network::apply(&mut snapshot.state.overrides, &fields)?;
         snapshot.state.preferences.extend(fields);
+    }
+    if version < 2 {
+        let has_override = snapshot
+            .state
+            .overrides
+            .contains_key(Value::from("unified-delay"));
+        let explicit_disable = snapshot
+            .state
+            .preferences
+            .get("unified_delay")
+            .is_some_and(|v| v == "关闭");
+        if !has_override && !explicit_disable {
+            let fields = BTreeMap::from([("unified_delay".into(), "开启".into())]);
+            crate::network::apply(&mut snapshot.state.overrides, &fields)?;
+            snapshot.state.preferences.extend(fields);
+        }
         snapshot.state.preferences.insert(
             "runtime_defaults_version".into(),
             crate::network::RUNTIME_DEFAULTS_VERSION.into(),
@@ -568,6 +584,7 @@ pub async fn execute(
                 profile.file = path;
             }
             restored.state.schedules = schedules;
+            apply_runtime_defaults(&mut restored)?;
             let mut fields = restored.state.preferences.clone();
             let tun = restored.state.overrides.get(Value::from("tun"));
             fields.insert(

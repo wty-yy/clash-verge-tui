@@ -17,12 +17,13 @@ pub const TUN_SETTING_KEYS: &[&str] = &[
     "exclude_route",
 ];
 
-pub const RUNTIME_DEFAULTS_VERSION: &str = "1";
+pub const RUNTIME_DEFAULTS_VERSION: &str = "2";
 
 /// Client-owned defaults applied after a subscription is parsed.
 pub fn default_runtime_fields() -> BTreeMap<String, String> {
     BTreeMap::from([
         ("mode".into(), "rule".into()),
+        ("unified_delay".into(), "开启".into()),
         ("dns".into(), "开启".into()),
         ("dns_mode".into(), "fake-ip".into()),
         ("default_dns".into(), "223.5.5.5".into()),

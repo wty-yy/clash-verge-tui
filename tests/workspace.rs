@@ -37,6 +37,8 @@ fn initialization_creates_the_authoritative_private_manifest() {
     let state = workspace::initialize(dir.path()).unwrap();
     assert!(state.profiles.is_empty());
     assert_eq!(state.state.overrides["mode"], "rule");
+    assert_eq!(state.state.overrides["unified-delay"], true);
+    assert_eq!(state.state.preferences["unified_delay"], "开启");
     assert_eq!(state.state.overrides["dns"]["enable"], true);
     let manifest = dir.path().join("workspace-state.json");
     assert!(manifest.is_file());
@@ -125,13 +127,16 @@ async fn legacy_runtime_defaults_migrate_once_without_changing_subscriptions() {
         .unwrap();
     let migrated = workspace::initialize(dir.path()).unwrap();
     assert_eq!(migrated.state.overrides["mode"], "rule");
+    assert_eq!(migrated.state.overrides["unified-delay"], true);
     assert_eq!(migrated.state.preferences["mode"], "rule");
+    assert_eq!(migrated.state.preferences["unified_delay"], "开启");
     assert_eq!(migrated.state.preferences["dns"], "开启");
     assert_eq!(migrated.state.preferences["language"], "en");
     assert_eq!(migrated.state.overrides["mixed-port"], 17897);
     let runtime: serde_yaml_ng::Value =
         serde_yaml_ng::from_str(&workspace::compose(&migrated, &ctx).await.unwrap()).unwrap();
     assert_eq!(runtime["mode"], "rule");
+    assert_eq!(runtime["unified-delay"], true);
     assert_eq!(runtime["dns"]["enable"], true);
     assert_eq!(runtime["dns"]["enhanced-mode"], "fake-ip");
     assert_eq!(
@@ -146,14 +151,105 @@ async fn legacy_runtime_defaults_migrate_once_without_changing_subscriptions() {
         W::Settings(BTreeMap::from([
             ("mode".into(), "global".into()),
             ("dns".into(), "关闭".into()),
+            ("unified_delay".into(), "关闭".into()),
         ])),
     )
     .await
     .unwrap();
     let reloaded = workspace::initialize(dir.path()).unwrap();
     assert_eq!(reloaded.state.overrides, changed.state.overrides);
+    assert_eq!(reloaded.state.overrides["unified-delay"], false);
     assert_eq!(reloaded.state.preferences["dns"], "关闭");
+    assert_eq!(reloaded.state.preferences["unified_delay"], "关闭");
     assert_eq!(std::fs::read(&profile).unwrap(), original);
+}
+
+#[tokio::test]
+async fn v1_workspace_migrates_unified_delay_without_resetting_user_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = support::Server::new(|_| (200, "{}".into()));
+    let ctx = context(dir.path());
+    let client = CoreClient::new(&server.url, String::new()).unwrap();
+    let mut state = workspace::execute(&ctx, &client, local(None, "fixture"))
+        .await
+        .unwrap();
+    // Simulate a v1 workspace where the user customized mode/DNS/port and never
+    // touched unified-delay (so overrides lacks "unified-delay").
+    state
+        .state
+        .preferences
+        .insert("runtime_defaults_version".into(), "1".into());
+    state.state.preferences.remove("unified_delay");
+    state
+        .state
+        .preferences
+        .insert("mode".into(), "global".into());
+    state.state.preferences.insert("dns".into(), "关闭".into());
+    state
+        .state
+        .overrides
+        .remove(serde_yaml_ng::Value::from("unified-delay"));
+    state
+        .state
+        .overrides
+        .remove(serde_yaml_ng::Value::from("dns"));
+    state.state.overrides.insert("mode".into(), "global".into());
+    state
+        .state
+        .overrides
+        .insert("mixed-port".into(), 7899.into());
+    let manifest = dir.path().join("workspace-state.json");
+    clash_verge_tui::subscriptions::private_write(&manifest, &serde_json::to_vec(&state).unwrap())
+        .unwrap();
+
+    let migrated = workspace::initialize(dir.path()).unwrap();
+    assert_eq!(
+        migrated.state.preferences["runtime_defaults_version"],
+        clash_verge_tui::network::RUNTIME_DEFAULTS_VERSION
+    );
+    assert_eq!(migrated.state.overrides["unified-delay"], true);
+    assert_eq!(migrated.state.preferences["unified_delay"], "开启");
+    assert_eq!(migrated.state.overrides["mode"], "global");
+    assert_eq!(migrated.state.overrides["mixed-port"], 7899);
+    assert!(migrated
+        .state
+        .overrides
+        .get(serde_yaml_ng::Value::from("dns"))
+        .is_none());
+    assert_eq!(migrated.state.preferences["dns"], "关闭");
+    let runtime: serde_yaml_ng::Value =
+        serde_yaml_ng::from_str(&workspace::compose(&migrated, &ctx).await.unwrap()).unwrap();
+    assert_eq!(runtime["unified-delay"], true);
+    assert_eq!(runtime["mode"], "global");
+
+    // Simulate a v1 workspace where the user explicitly opted out of unified-delay.
+    let dir_opt_out = tempfile::tempdir().unwrap();
+    let mut opt_out = migrated.clone();
+    opt_out.profiles.clear();
+    opt_out
+        .state
+        .preferences
+        .insert("runtime_defaults_version".into(), "1".into());
+    opt_out
+        .state
+        .preferences
+        .insert("unified_delay".into(), "关闭".into());
+    opt_out
+        .state
+        .overrides
+        .insert("unified-delay".into(), false.into());
+    clash_verge_tui::subscriptions::private_write(
+        &dir_opt_out.path().join("workspace-state.json"),
+        &serde_json::to_vec(&opt_out).unwrap(),
+    )
+    .unwrap();
+    let preserved = workspace::initialize(dir_opt_out.path()).unwrap();
+    assert_eq!(preserved.state.overrides["unified-delay"], false);
+    assert_eq!(preserved.state.preferences["unified_delay"], "关闭");
+    assert_eq!(
+        preserved.state.preferences["runtime_defaults_version"],
+        clash_verge_tui::network::RUNTIME_DEFAULTS_VERSION
+    );
 }
 #[tokio::test]
 async fn workspace_profile_lifecycle_tracks_active_file_and_transaction_failure() {

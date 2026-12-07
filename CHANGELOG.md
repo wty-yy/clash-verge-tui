@@ -4,6 +4,10 @@
 
 See the [feature mapping](docs/FEATURES.md) for planned work.
 
+## v1.8.2 · 2026-12-07
+
+1. Enable Mihomo `unified-delay: true` in client runtime defaults (matching `Settings → Core → Basic network` and desktop Clash Verge delay measurements) and add a one-time v1→v2 workspace migration that enables `unified-delay` for existing workspaces without resetting user-customized DNS, mode, ports, TUN, or explicit `unified-delay: false` opt-outs
+
 ## v1.8.1 · 2026-12-02
 
 1. Prevent duplicate `mihomo` launches and port-fallback collisions during in-app update restarts or concurrent launches: wait for the restarted systemd user service to become ready before `exec`ing the updated TUI, wait for an active/activating background service before spawning a foreground core, and serialize core startup with a dedicated `core.lock`
