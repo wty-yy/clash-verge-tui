@@ -4,7 +4,7 @@ set -eu
 target="${TARGET:?TARGET is required}"
 architecture="${ARCHITECTURE:?ARCHITECTURE is required}"
 version="${APP_VERSION:?APP_VERSION is required}"
-core_version="1.19.34"
+core_version="1.19.35"
 geosite_revision="464ce81256c01af2ea0d464e0481fe4726519dcf"
 geosite_url="https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/$geosite_revision/geosite.dat"
 geosite_sha256="c5fe9448d979391192f5bd553b5e28c39efdc9bd857b7c879a7d995fded0c3fe"
@@ -19,13 +19,13 @@ ui_license_sha256="cd0735ba06f26a0008bbca399890c7ca87fe129aacc302c2e33fb03e60a4e
 case "$architecture" in
     x86_64)
         core_asset="mihomo-linux-amd64-v${core_version}.gz"
-        core_sha256="223fab877e5795ce780ba39902e5f0b1113c1256ae244a7160f1165e017e9ccc"
-        core_binary_sha256="0a68807c7c93963bb66d07717fe0f3ac3945b422b525f8a1e19438d278d7ae11"
+        core_sha256="1230ba33f77f9da3a79583a4ebaacf12c4fb61884a4e9f178e96ced3f685f72a"
+        core_binary_sha256="0f3f476f9d3ae85bc8f95fe397af7ab822a1c4548a66a2e60d5de176d0c92f4a"
         ;;
     aarch64)
         core_asset="mihomo-linux-arm64-v${core_version}.gz"
-        core_sha256="daaf78a6240a282cdfd75bcbf98fe321f6bd52765cc29e79f344191198f0b50f"
-        core_binary_sha256="022da41e03ce70641a2f50c485b4f69ade8f1c7aeeece2cf1ec45c614a029441"
+        core_sha256="c905e5b269be631c0b0335ea23e26693d168f01ffc6bedcd818f6e7fa86fcf94"
+        core_binary_sha256="482a2c247334e892356598d956d492067d100cc7cc874145b0e0c96e4529db13"
         ;;
     *)
         printf 'Unsupported release architecture: %s\n' "$architecture" >&2

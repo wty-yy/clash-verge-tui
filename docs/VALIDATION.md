@@ -394,3 +394,9 @@
 - 两个公开组合包重新下载后 SHA-256 与版本清单校验通过（应用 `1.8.2` / Mihomo `1.19.34` / `static` 与对应架构），发行版安装脚本与仓库一致
 - 公开 x86_64 组合包在临时 HOME 中通过实际安装、Mihomo `v1.19.34` 启动、`unified-delay: true` 校验、离线 GeoSite 校验、配置权限、退出清理与损坏内核/数据修复
 - 镜像 `/latest-version` 返回 `v1.8.2`，`/install.sh` 的 `release_version` 为 `v1.8.2`
+
+### v1.8.3 本地验证 · 2026-12-16
+
+- 固定内核升级至 Mihomo `v1.19.35`，核对 GitHub Release 官方摘要及 `x86_64` / `aarch64` 归档与解压二进制双重 SHA-256，同步更新 `src/core_manager.rs`、`scripts/package-linux.sh`、`scripts/install.sh`、测试、翻译与文档；`x86_64` 二进制通过 `scripts/check-static.sh` 静态链接检查，项目镜像 `/core/v1.19.35/mihomo-linux-amd64-v1.19.35.gz` 返回 HTTP 200
+- `sh -n scripts/install.sh`、14 项安装脚本测试、18 项镜像 Worker 测试、`cargo fmt --check`、`cargo clippy --locked --all-targets -- -D warnings`、`cargo test --locked`（154 项通过）、`cargo build --locked --release` 与真实归档更新器 ignored 测试全部通过
+- x86_64 musl 静态构建与 `scripts/package-linux.sh` 打包通过，临时 HOME 经 `scripts/test-release.py` 安装 `1.8.3` 并完成 Mihomo `v1.19.35` 启动、`unified-delay: true` 清单校验、离线 GeoSite 校验、私有权限、损坏修复与退出清理；远端 CI 与发布结果单独记录

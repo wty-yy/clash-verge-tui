@@ -2479,7 +2479,7 @@ mod pending_tests {
         )
         .unwrap();
         let snap = Snapshot {
-            version: "v1.19.34".into(),
+            version: "v1.19.35".into(),
             config: json!({"mode":"rule","mixed-port":7890,"log-level":"info"}),
             proxies: json!({"proxies":{
                 "Main":{"type":"Selector","all":["JP-01","SG-01"],"now":"JP-01"},

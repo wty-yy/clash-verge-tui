@@ -4,6 +4,10 @@
 
 See the [feature mapping](docs/FEATURES.md) for planned work.
 
+## v1.8.3 · 2026-12-16
+
+1. Update pinned Mihomo core to `v1.19.35` with verified `x86_64` and `aarch64` archive and binary SHA-256 checksums
+
 ## v1.8.2 · 2026-12-07
 
 1. Enable Mihomo `unified-delay: true` in client runtime defaults (matching `Settings → Core → Basic network` and desktop Clash Verge delay measurements) and add a one-time v1→v2 workspace migration that enables `unified-delay` for existing workspaces without resetting user-customized DNS, mode, ports, TUN, or explicit `unified-delay: false` opt-outs
