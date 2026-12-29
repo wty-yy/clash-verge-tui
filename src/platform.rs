@@ -80,13 +80,19 @@ impl SystemProxy {
             let current = self
                 .run(&["get", "org.gnome.system.proxy", "autoconfig-url"])
                 .await?;
+            let current = current.trim_matches(['\'', '"']);
             let owned = std::fs::read(self.backup_path())
                 .ok()
                 .and_then(|v| serde_json::from_slice::<ProxyBackup>(&v).ok())
                 .and_then(|b| b.applied.into_iter().find(|s| s.key == "autoconfig-url"))
-                .is_some_and(|s| {
-                    s.value.trim_matches(['\'', '"']) == current.trim_matches(['\'', '"'])
-                });
+                .is_some_and(|s| s.value.trim_matches(['\'', '"']) == current)
+                || self
+                    .dir
+                    .join("proxy.pac")
+                    .canonicalize()
+                    .ok()
+                    .and_then(|p| url::Url::from_file_path(p).ok())
+                    .is_some_and(|u| u.as_str() == current);
             return Ok(if owned { "开启" } else { "外部代理" }.into());
         }
 
@@ -131,6 +137,22 @@ impl SystemProxy {
             self.write(item).await?;
         }
         std::fs::remove_file(path)?;
+        Ok(())
+    }
+    /// Explicitly turn off system proxy when the user toggles it off.
+    /// Restores any owned backup first, and if GNOME still points to this
+    /// client's proxy (e.g. a leftover setting without a backup file or a
+    /// backup whose prior state already pointed here), switches mode to `none`.
+    pub async fn disable(&self, host: &str, port: u16) -> Result<()> {
+        self.restore_if_owned().await?;
+        if self.status(host, port).await.is_ok_and(|s| s == "开启") {
+            self.write(&Setting {
+                schema: "org.gnome.system.proxy".into(),
+                key: "mode".into(),
+                value: serde_json::to_string("none")?,
+            })
+            .await?;
+        }
         Ok(())
     }
     pub async fn enable(
@@ -242,13 +264,13 @@ pub fn pac_script(host: &str, port: u16, bypass: &str) -> String {
 }
 pub async fn apply_proxy(dir: &Path, values: &BTreeMap<String, String>, port: u16) -> Result<()> {
     let proxy = SystemProxy::new(dir.into());
-    if values.get("system_proxy").map(String::as_str) != Some("开启") {
-        return proxy.restore_if_owned().await;
-    }
     let host = values
         .get("proxy_host")
         .map(String::as_str)
         .unwrap_or("127.0.0.1");
+    if values.get("system_proxy").map(String::as_str) != Some("开启") {
+        return proxy.disable(host, port).await;
+    }
     let bypass = values
         .get("bypass")
         .map(String::as_str)

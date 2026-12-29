@@ -19,6 +19,60 @@ pub const TUN_SETTING_KEYS: &[&str] = &[
 
 pub const RUNTIME_DEFAULTS_VERSION: &str = "2";
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ProxyRoute {
+    Direct,
+    Explicit(String),
+    Environment,
+}
+
+fn has_distinct_env_proxy(fallback_proxy: Option<&str>) -> bool {
+    let fallback = fallback_proxy.map(str::trim).filter(|p| !p.is_empty());
+    [
+        "HTTP_PROXY",
+        "http_proxy",
+        "HTTPS_PROXY",
+        "https_proxy",
+        "ALL_PROXY",
+        "all_proxy",
+    ]
+    .iter()
+    .any(|key| {
+        std::env::var(key).ok().is_some_and(|value| {
+            let value = value.trim();
+            !value.is_empty() && Some(value) != fallback
+        })
+    })
+}
+
+/// Default route order: always attempt direct first (ignoring possibly stale
+/// or unreachable proxy environment variables), then fall back to the running
+/// local proxy and any distinct environment proxy if direct fails.
+pub fn direct_then_proxy_routes(fallback_proxy: Option<&str>) -> Vec<ProxyRoute> {
+    let mut routes = vec![ProxyRoute::Direct];
+    if let Some(proxy) = fallback_proxy.map(str::trim).filter(|p| !p.is_empty()) {
+        routes.push(ProxyRoute::Explicit(proxy.to_owned()));
+    }
+    if has_distinct_env_proxy(fallback_proxy) {
+        routes.push(ProxyRoute::Environment);
+    }
+    routes
+}
+
+pub fn apply_proxy_route(
+    builder: reqwest::ClientBuilder,
+    route: &ProxyRoute,
+    invalid_proxy_message: &str,
+) -> Result<reqwest::ClientBuilder> {
+    match route {
+        ProxyRoute::Direct => Ok(builder.no_proxy()),
+        ProxyRoute::Explicit(proxy) => Ok(builder
+            .no_proxy()
+            .proxy(reqwest::Proxy::all(proxy).map_err(|_| anyhow!("{invalid_proxy_message}"))?)),
+        ProxyRoute::Environment => Ok(builder),
+    }
+}
+
 /// Client-owned defaults applied after a subscription is parsed.
 pub fn default_runtime_fields() -> BTreeMap<String, String> {
     BTreeMap::from([

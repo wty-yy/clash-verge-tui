@@ -206,6 +206,47 @@ async fn explicit_subscription_proxy_routes_download_without_direct_dns() {
 }
 
 #[tokio::test]
+async fn subscription_fetch_tries_direct_first_then_falls_back_to_proxy() {
+    // 1. Direct succeeds even if the fallback proxy is dead.
+    let direct = Server::new(|_| (200, YAML.into()));
+    let source = Source {
+        name: "direct-first".into(),
+        url: format!("{}/sub.yaml", direct.url),
+        proxy: None,
+    };
+    let fetched = subscriptions::fetch_with_fallback(&source, Some("http://127.0.0.1:1"))
+        .await
+        .unwrap();
+    assert_eq!(fetched.content, YAML);
+
+    // 2. Unreachable direct URL falls back to the working proxy.
+    let proxy = Server::new(|_| (200, YAML.into()));
+    let unreachable = Source {
+        name: "fallback-proxy".into(),
+        url: "http://unresolvable.invalid/sub.yaml".into(),
+        proxy: None,
+    };
+    let fetched = subscriptions::fetch_with_fallback(&unreachable, Some(&proxy.url))
+        .await
+        .unwrap();
+    assert_eq!(fetched.content, YAML);
+    assert_eq!(proxy.requests.lock().unwrap()[0].path, unreachable.url);
+
+    // 3. Direct non-YAML / HTTP error also falls back to proxy.
+    let broken_direct = Server::new(|_| (502, "bad gateway".into()));
+    let hijacked = Source {
+        name: "fallback-on-http-error".into(),
+        url: format!("{}/sub.yaml", broken_direct.url),
+        proxy: None,
+    };
+    let fetched = subscriptions::fetch_with_fallback(&hijacked, Some(&proxy.url))
+        .await
+        .unwrap();
+    assert_eq!(fetched.content, YAML);
+    assert_eq!(proxy.requests.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
 async fn profile_link_fetch_returns_the_complete_validated_yaml_without_writing_a_file() {
     let server = Server::new(|request| {
         if request.path == "/profile.yaml" {

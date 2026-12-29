@@ -71,17 +71,34 @@ fn release_version(text: &str) -> Result<Version> {
 }
 
 pub async fn check() -> Result<Option<Version>> {
-    let direct = reqwest::Client::builder()
-        .no_proxy()
-        .connect_timeout(Duration::from_secs(5))
-        .timeout(Duration::from_secs(12))
-        .user_agent("clash-verge-tui")
-        .build()?;
-    if let Ok(response) = direct
-        .get(crate::sources::latest_version_url())
-        .send()
-        .await
-    {
+    check_with_proxy(None).await
+}
+
+pub async fn check_with_proxy(fallback_proxy: Option<&str>) -> Result<Option<Version>> {
+    let mirror = crate::sources::latest_version_url();
+    let github = format!(
+        "{}/repos/{}/releases/latest",
+        crate::sources::GITHUB_API_ROOT,
+        crate::sources::PROJECT_REPOSITORY
+    );
+    check_urls_with_proxy(&mirror, &github, fallback_proxy).await
+}
+
+async fn check_via(
+    route: &crate::network::ProxyRoute,
+    mirror_url: &str,
+    github_api_url: &str,
+) -> Result<Option<Version>> {
+    let mirror_client = crate::network::apply_proxy_route(
+        reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(5))
+            .timeout(Duration::from_secs(12))
+            .user_agent("clash-verge-tui"),
+        route,
+        "更新代理地址无效",
+    )?
+    .build()?;
+    if let Ok(response) = mirror_client.get(mirror_url).send().await {
         if let Ok(text) = small_response(response).await {
             if let Ok(version) = release_version(&text) {
                 return Ok(Some(version));
@@ -89,17 +106,17 @@ pub async fn check() -> Result<Option<Version>> {
         }
     }
     // Releases exclude unpublished tags, drafts, and prereleases.
-    let client = reqwest::Client::builder()
-        .connect_timeout(Duration::from_secs(5))
-        .timeout(Duration::from_secs(15))
-        .user_agent("clash-verge-tui")
-        .build()?;
-    let response = client
-        .get(format!(
-            "{}/repos/{}/releases/latest",
-            crate::sources::GITHUB_API_ROOT,
-            crate::sources::PROJECT_REPOSITORY
-        ))
+    let github_client = crate::network::apply_proxy_route(
+        reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(5))
+            .timeout(Duration::from_secs(15))
+            .user_agent("clash-verge-tui"),
+        route,
+        "更新代理地址无效",
+    )?
+    .build()?;
+    let response = github_client
+        .get(github_api_url)
         .send()
         .await
         .map_err(|e| anyhow!("检查更新失败：{}", e.without_url()))?;
@@ -111,6 +128,25 @@ pub async fn check() -> Result<Option<Version>> {
     Ok(Some(release_version(
         value["tag_name"].as_str().context("更新版本无效")?,
     )?))
+}
+
+async fn check_urls_with_proxy(
+    mirror_url: &str,
+    github_api_url: &str,
+    fallback_proxy: Option<&str>,
+) -> Result<Option<Version>> {
+    let mut primary_error = None;
+    for route in crate::network::direct_then_proxy_routes(fallback_proxy) {
+        match check_via(&route, mirror_url, github_api_url).await {
+            Ok(version) => return Ok(version),
+            Err(error) => {
+                if route == crate::network::ProxyRoute::Direct || primary_error.is_none() {
+                    primary_error = Some(error);
+                }
+            }
+        }
+    }
+    Err(primary_error.unwrap_or_else(|| anyhow!("检查更新失败")))
 }
 
 async fn small_response(response: reqwest::Response) -> Result<String> {
@@ -129,16 +165,28 @@ async fn small_response(response: reqwest::Response) -> Result<String> {
 }
 
 pub async fn execute(command: Command, tx: Sender<crate::core::CoreEvent>) {
+    execute_with_proxy(command, None, tx).await;
+}
+
+pub async fn execute_with_proxy(
+    command: Command,
+    fallback_proxy: Option<String>,
+    tx: Sender<crate::core::CoreEvent>,
+) {
     match command {
         Command::Check => {
             emit(&tx, Event::Progress(Phase::Checking));
             emit(
                 &tx,
-                Event::Checked(check().await.map_err(|e| e.to_string())),
+                Event::Checked(
+                    check_with_proxy(fallback_proxy.as_deref())
+                        .await
+                        .map_err(|e| e.to_string()),
+                ),
             );
         }
         Command::Install(version) => {
-            let result = download_install(&version, &tx)
+            let result = download_install(&version, fallback_proxy.as_deref(), &tx)
                 .await
                 .map_err(|e| format!("{e:#}"));
             emit(&tx, Event::Finished(result));
@@ -162,6 +210,7 @@ fn checksum(text: &str, name: &str) -> Result<String> {
 
 async fn download_install(
     version: &Version,
+    fallback_proxy: Option<&str>,
     tx: &Sender<crate::core::CoreEvent>,
 ) -> Result<PathBuf> {
     if release_version(&version.to_string())? <= Version::parse(env!("CARGO_PKG_VERSION"))? {
@@ -177,12 +226,13 @@ async fn download_install(
         format!("{}/v{version}", crate::sources::MIRROR_ROOT),
         github,
     ];
-    download_install_to(version, executable, sources, tx).await
+    download_install_to(version, executable, sources, fallback_proxy, tx).await
 }
 async fn download_install_to(
     version: &Version,
     executable: PathBuf,
     sources: [String; 2],
+    fallback_proxy: Option<&str>,
     tx: &Sender<crate::core::CoreEvent>,
 ) -> Result<PathBuf> {
     let bin = executable.parent().context("无法确定安装目录")?;
@@ -204,38 +254,54 @@ async fn download_install_to(
     let archive = staging.path().join(&name);
     let mut downloaded = false;
     let mut error = None;
-    for (index, base) in sources.iter().enumerate() {
-        let mut builder = reqwest::Client::builder()
-            .connect_timeout(Duration::from_secs(8))
-            .timeout(Duration::from_secs(300))
-            .user_agent("clash-verge-tui");
-        if index == 0 {
-            builder = builder.no_proxy();
-        }
-        let client = builder.build()?;
-        let result = async {
-            let response = client
-                .get(format!("{base}/{name}.sha256"))
-                .timeout(Duration::from_secs(15))
-                .send()
-                .await
-                .map_err(|e| anyhow!("更新下载失败：{}", e.without_url()))?;
-            let expected = checksum(&small_response(response).await?, &name)?;
-            download(&client, &format!("{base}/{name}"), &archive, tx).await?;
-            emit(tx, Event::Progress(Phase::Verifying));
-            let actual = format!("{:x}", Sha256::digest(fs::read(&archive)?));
-            if actual != expected {
-                bail!("发行包 SHA-256 校验失败");
+    'routes: for route in crate::network::direct_then_proxy_routes(fallback_proxy) {
+        for base in &sources {
+            let client = match crate::network::apply_proxy_route(
+                reqwest::Client::builder()
+                    .connect_timeout(Duration::from_secs(8))
+                    .timeout(Duration::from_secs(300))
+                    .user_agent("clash-verge-tui"),
+                &route,
+                "更新代理地址无效",
+            )
+            .and_then(|builder| builder.build().map_err(Into::into))
+            {
+                Ok(client) => client,
+                Err(e) => {
+                    if route == crate::network::ProxyRoute::Direct || error.is_none() {
+                        error = Some(e);
+                    }
+                    continue 'routes;
+                }
+            };
+            let result = async {
+                let response = client
+                    .get(format!("{base}/{name}.sha256"))
+                    .timeout(Duration::from_secs(15))
+                    .send()
+                    .await
+                    .map_err(|e| anyhow!("更新下载失败：{}", e.without_url()))?;
+                let expected = checksum(&small_response(response).await?, &name)?;
+                download(&client, &format!("{base}/{name}"), &archive, tx).await?;
+                emit(tx, Event::Progress(Phase::Verifying));
+                let actual = format!("{:x}", Sha256::digest(fs::read(&archive)?));
+                if actual != expected {
+                    bail!("发行包 SHA-256 校验失败");
+                }
+                Ok::<_, anyhow::Error>(())
             }
-            Ok::<_, anyhow::Error>(())
-        }
-        .await;
-        match result {
-            Ok(()) => {
-                downloaded = true;
-                break;
+            .await;
+            match result {
+                Ok(()) => {
+                    downloaded = true;
+                    break 'routes;
+                }
+                Err(e) => {
+                    if route == crate::network::ProxyRoute::Direct || error.is_none() {
+                        error = Some(e);
+                    }
+                }
             }
-            Err(e) => error = Some(e),
         }
     }
     if !downloaded {
@@ -569,6 +635,7 @@ mod tests {
                 format!("{}/mirror", server.url),
                 format!("{}/github", server.url),
             ],
+            None,
             &tx,
         )
         .await
@@ -606,6 +673,7 @@ mod tests {
             &Version::new(9, 0, 0),
             executable.clone(),
             [server.url.clone(), server.url.clone()],
+            None,
             &tx,
         )
         .await;
@@ -651,6 +719,104 @@ mod tests {
             assert!(unpack(&file, &root.path().join("unpacked")).is_err());
             assert!(!root.path().join("outside").exists());
         }
+    }
+    #[tokio::test]
+    async fn update_check_tries_direct_first_then_falls_back_to_proxy() {
+        let direct = Server::new(|path| {
+            if path == "/latest-version" {
+                (200, b"v9.1.0\n".to_vec())
+            } else {
+                (404, Vec::new())
+            }
+        });
+        // A broken fallback proxy must not affect a working direct connection.
+        let version = check_urls_with_proxy(
+            &format!("{}/latest-version", direct.url),
+            &format!("{}/releases/latest", direct.url),
+            Some("http://127.0.0.1:1"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(version, Some(Version::new(9, 1, 0)));
+
+        // When direct endpoints cannot be reached, fall back to the local proxy.
+        let proxy = Server::new(|path| {
+            if path.ends_with("/latest-version") {
+                (200, b"v9.2.0\n".to_vec())
+            } else {
+                (404, Vec::new())
+            }
+        });
+        let version = check_urls_with_proxy(
+            "http://unresolvable.invalid/latest-version",
+            "http://unresolvable.invalid/releases/latest",
+            Some(&proxy.url),
+        )
+        .await
+        .unwrap();
+        assert_eq!(version, Some(Version::new(9, 2, 0)));
+    }
+    #[tokio::test]
+    async fn update_download_tries_direct_first_then_falls_back_to_proxy() {
+        let root = tempfile::tempdir().unwrap();
+        let body = archive(root.path());
+        let name = format!(
+            "clash-verge-tui-v9.0.0-linux-{}.tar.gz",
+            crate::core_manager::asset().unwrap().arch
+        );
+        let sum = format!("{:x}  {name}\n", Sha256::digest(&body));
+
+        // 1. Direct download succeeds even when the fallback proxy is unusable.
+        let direct_body = body.clone();
+        let direct_sum = sum.clone();
+        let direct = Server::new(move |path| {
+            if path.ends_with(".sha256") {
+                (200, direct_sum.as_bytes().to_vec())
+            } else {
+                (200, direct_body.clone())
+            }
+        });
+        let direct_root = tempfile::tempdir().unwrap();
+        let executable = old_install(direct_root.path());
+        let (tx, _) = std::sync::mpsc::channel();
+        download_install_to(
+            &Version::new(9, 0, 0),
+            executable.clone(),
+            [
+                format!("{}/mirror", direct.url),
+                format!("{}/github", direct.url),
+            ],
+            Some("http://127.0.0.1:1"),
+            &tx,
+        )
+        .await
+        .unwrap();
+        assert!(fs::read_to_string(&executable).unwrap().contains("9.0.0"));
+
+        // 2. When direct sources fail, fall back to the working proxy.
+        let proxy = Server::new(move |path| {
+            if path.ends_with(".sha256") {
+                (200, sum.as_bytes().to_vec())
+            } else {
+                (200, body.clone())
+            }
+        });
+        let proxy_root = tempfile::tempdir().unwrap();
+        let executable = old_install(proxy_root.path());
+        let (tx, _) = std::sync::mpsc::channel();
+        download_install_to(
+            &Version::new(9, 0, 0),
+            executable.clone(),
+            [
+                "http://unresolvable.invalid/mirror".into(),
+                "http://unresolvable.invalid/github".into(),
+            ],
+            Some(&proxy.url),
+            &tx,
+        )
+        .await
+        .unwrap();
+        assert!(fs::read_to_string(&executable).unwrap().contains("9.0.0"));
     }
     #[test]
     fn checksum_and_versions_reject_unpublished_or_malformed_inputs() {

@@ -248,23 +248,15 @@ pub fn parse_config(text: &str) -> Result<Value> {
     }
     Ok(config)
 }
-pub async fn fetch(source: &Source) -> Result<FetchedProfile> {
-    let url = Url::parse(&source.url).map_err(|_| anyhow!("订阅地址无效"))?;
-    if !matches!(url.scheme(), "http" | "https") {
-        bail!("订阅仅支持 HTTP(S)");
-    }
-    let mut builder = reqwest::Client::builder()
+async fn fetch_via(url: &Url, route: &crate::network::ProxyRoute) -> Result<FetchedProfile> {
+    let builder = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(8))
         .timeout(Duration::from_secs(30))
         .redirect(reqwest::redirect::Policy::limited(5));
-    if let Some(proxy) = &source.proxy {
-        builder = builder
-            .no_proxy()
-            .proxy(reqwest::Proxy::all(proxy).map_err(|_| anyhow!("订阅下载代理地址无效"))?);
-    }
-    let client = builder.build()?;
+    let client =
+        crate::network::apply_proxy_route(builder, route, "订阅下载代理地址无效")?.build()?;
     let response = client
-        .get(url)
+        .get(url.clone())
         .header(
             "User-Agent",
             concat!("clash-verge-tui/", env!("CARGO_PKG_VERSION")),
@@ -305,8 +297,43 @@ pub async fn fetch(source: &Source) -> Result<FetchedProfile> {
         suggested_name,
     })
 }
-pub async fn download(source: &Source, dir: &Path, index: usize) -> Result<StoredProfile> {
-    let fetched = fetch(source).await?;
+
+pub async fn fetch_with_fallback(
+    source: &Source,
+    fallback_proxy: Option<&str>,
+) -> Result<FetchedProfile> {
+    let url = Url::parse(&source.url).map_err(|_| anyhow!("订阅地址无效"))?;
+    if !matches!(url.scheme(), "http" | "https") {
+        bail!("订阅仅支持 HTTP(S)");
+    }
+    if let Some(proxy) = &source.proxy {
+        return fetch_via(&url, &crate::network::ProxyRoute::Explicit(proxy.clone())).await;
+    }
+    let mut primary_error = None;
+    for route in crate::network::direct_then_proxy_routes(fallback_proxy) {
+        match fetch_via(&url, &route).await {
+            Ok(fetched) => return Ok(fetched),
+            Err(error) => {
+                if route == crate::network::ProxyRoute::Direct || primary_error.is_none() {
+                    primary_error = Some(error);
+                }
+            }
+        }
+    }
+    Err(primary_error.unwrap_or_else(|| anyhow!("订阅下载失败")))
+}
+
+pub async fn fetch(source: &Source) -> Result<FetchedProfile> {
+    fetch_with_fallback(source, None).await
+}
+
+pub async fn download_with_fallback(
+    source: &Source,
+    dir: &Path,
+    index: usize,
+    fallback_proxy: Option<&str>,
+) -> Result<StoredProfile> {
+    let fetched = fetch_with_fallback(source, fallback_proxy).await?;
     let file = dir.join(format!("profile-{index}.yaml"));
     private_write(&file, fetched.content.as_bytes())?;
     Ok(StoredProfile {
@@ -318,6 +345,10 @@ pub async fn download(source: &Source, dir: &Path, index: usize) -> Result<Store
         user_info: fetched.user_info,
         proxy: source.proxy.clone(),
     })
+}
+
+pub async fn download(source: &Source, dir: &Path, index: usize) -> Result<StoredProfile> {
+    download_with_fallback(source, dir, index, None).await
 }
 pub async fn import_file(
     path: &Path,

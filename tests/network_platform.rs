@@ -108,6 +108,54 @@ async fn gnome_proxy_changes_and_restore_use_an_isolated_settings_database() {
     assert!(!dir.path().join("data/system-proxy-backup.json").exists());
 }
 
+#[tokio::test]
+async fn gnome_proxy_disable_turns_off_stale_matching_proxy_without_backup_and_preserves_external()
+{
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    let gnome = dir.path().join("gnome");
+    let proxy = SystemProxy::isolated(data.clone(), gnome.clone());
+
+    // 1. Stale GNOME manual proxy matching our host:port with no backup file.
+    proxy
+        .enable("127.0.0.1", 17897, "localhost;127.*", None)
+        .await
+        .unwrap();
+    std::fs::remove_file(data.join("system-proxy-backup.json")).unwrap();
+    assert_eq!(proxy.status("127.0.0.1", 17897).await.unwrap(), "开启");
+    proxy.disable("127.0.0.1", 17897).await.unwrap();
+    assert_eq!(proxy.status("127.0.0.1", 17897).await.unwrap(), "关闭");
+
+    // 2. Enabling when GNOME already pointed to our host:port, then disabling,
+    // must still turn mode off rather than restoring the matching manual proxy.
+    proxy
+        .enable("127.0.0.1", 17897, "localhost;127.*", None)
+        .await
+        .unwrap();
+    std::fs::remove_file(data.join("system-proxy-backup.json")).unwrap();
+    proxy
+        .enable("127.0.0.1", 17897, "localhost;127.*", None)
+        .await
+        .unwrap();
+    proxy.disable("127.0.0.1", 17897).await.unwrap();
+    assert_eq!(proxy.status("127.0.0.1", 17897).await.unwrap(), "关闭");
+
+    // 3. External proxy on another port must be restored rather than cleared.
+    let other = SystemProxy::isolated(dir.path().join("other"), gnome);
+    other
+        .enable("127.0.0.1", 18888, "localhost", None)
+        .await
+        .unwrap();
+    assert_eq!(proxy.status("127.0.0.1", 17897).await.unwrap(), "外部代理");
+    proxy
+        .enable("127.0.0.1", 17897, "localhost;127.*", None)
+        .await
+        .unwrap();
+    assert_eq!(proxy.status("127.0.0.1", 17897).await.unwrap(), "开启");
+    proxy.disable("127.0.0.1", 17897).await.unwrap();
+    assert_eq!(proxy.status("127.0.0.1", 17897).await.unwrap(), "外部代理");
+}
+
 #[test]
 fn pac_generation_preserves_bypass_entries_and_escapes_proxy_text() {
     let script = clash_verge_tui::platform::pac_script(

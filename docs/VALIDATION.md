@@ -408,3 +408,11 @@
 - 两个公开组合包重新下载后 SHA-256 与版本清单校验通过（应用 `1.8.3` / Mihomo `1.19.35` / `static` 与对应架构），发行版安装脚本与仓库一致
 - 公开 x86_64 组合包在临时 HOME 中通过实际安装、Mihomo `v1.19.35` 启动、`unified-delay: true` 校验、离线 GeoSite 校验、配置权限、退出清理与损坏内核/数据修复
 - 镜像 `/latest-version` 返回 `v1.8.3`，`/install.sh` 的 `release_version` 为 `v1.8.3`
+
+### v1.8.4 本地验证 · 2026-12-29
+
+- 修复系统代理在缺少 `system-proxy-backup.json` 或历史备份已指向本机端口时关闭无效的问题：`SystemProxy::disable()` 先恢复自有备份，若 GNOME 仍指向当前客户端代理则显式将 `mode` 置为 `none`，同时保留外部代理并同步设置页状态
+- 订阅导入/刷新、应用检查更新/下载与源码构建内核下载默认优先 `no_proxy` 直连，仅在直连失败时自动依次回退本机运行中的 Mihomo 代理与不重复的环境变量代理（单订阅显式代理保持原行为）；补齐新增错误文案三语翻译
+- 新增 `gnome_proxy_disable_turns_off_stale_matching_proxy_without_backup_and_preserves_external`、`subscription_fetch_tries_direct_first_then_falls_back_to_proxy`、`update_check_tries_direct_first_then_falls_back_to_proxy` 与 `update_download_tries_direct_first_then_falls_back_to_proxy` 回归测试
+- `sh -n scripts/install.sh`、14 项安装脚本测试、18 项镜像 Worker 测试、`cargo fmt --check`、`cargo clippy --locked --all-targets -- -D warnings`、`cargo test --locked`（158 项通过）、`cargo build --locked --release` 与真实归档更新器 ignored 测试全部通过
+- x86_64 musl 静态构建与 `scripts/package-linux.sh` 打包通过，临时 HOME 经 `scripts/test-release.py` 安装 `1.8.4` 并完成 Mihomo `v1.19.35` 启动、`unified-delay: true` 清单校验、离线 GeoSite 校验、私有权限、损坏修复与退出清理；远端 CI 与发布结果单独记录

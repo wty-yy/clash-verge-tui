@@ -3023,6 +3023,10 @@
     "Invalid profile download proxy address",
     "訂閱下載代理位址無效"
   ],
+  "订阅下载失败": [
+    "Profile download failed",
+    "訂閱下載失敗"
+  ],
   "订阅不包含代理节点或代理集合": [
     "Profile contains no proxies or proxy providers",
     "訂閱不包含代理節點或代理集合"
@@ -3234,6 +3238,18 @@
   "更新下载失败": [
     "Update download failed",
     "更新下載失敗"
+  ],
+  "更新代理地址无效": [
+    "Invalid update proxy address",
+    "更新代理位址無效"
+  ],
+  "内核下载代理地址无效": [
+    "Invalid core download proxy address",
+    "核心下載代理位址無效"
+  ],
+  "检查更新失败": [
+    "Update check failed",
+    "檢查更新失敗"
   ],
   "发行包 SHA-256 校验失败": [
     "Release SHA-256 checksum mismatch",

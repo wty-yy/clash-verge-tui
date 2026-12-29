@@ -559,8 +559,10 @@ impl Worker {
                                 .is_none_or(|v| v == "开启")
                         }) {
                             let tx = events_tx.clone();
-                            auto_update = Some(tokio::spawn(crate::updater::execute(
+                            let fallback = crate::workspace::local_proxy_url(context, None);
+                            auto_update = Some(tokio::spawn(crate::updater::execute_with_proxy(
                                 crate::updater::Command::Check,
+                                fallback,
                                 tx,
                             )));
                         }
@@ -774,8 +776,15 @@ impl Worker {
                                 match command {
                                     Command::ApplicationUpdate(task) => {
                                         if auto_update.as_ref().is_none_or(|t| t.is_finished()) {
+                                            let fallback = workspace.as_ref().and_then(|ctx| {
+                                                crate::workspace::local_proxy_url(ctx, None)
+                                            });
                                             auto_update = Some(tokio::spawn(
-                                                crate::updater::execute(task, events_tx.clone()),
+                                                crate::updater::execute_with_proxy(
+                                                    task,
+                                                    fallback,
+                                                    events_tx.clone(),
+                                                ),
                                             ));
                                         }
                                     }
@@ -785,15 +794,21 @@ impl Worker {
                                     Command::ImportProfile { request, url, proxy } => {
                                         import_tasks.retain(|task| !task.is_finished());
                                         let tx = events_tx.clone();
+                                        let fallback = workspace.as_ref().and_then(|ctx| {
+                                            crate::workspace::local_proxy_url(ctx, None)
+                                        });
                                         import_tasks.push(tokio::spawn(async move {
                                             let source = crate::subscriptions::Source {
                                                 name: String::new(),
                                                 url,
                                                 proxy,
                                             };
-                                            let result = crate::subscriptions::fetch(&source)
-                                                .await
-                                                .map_err(|error| error.to_string());
+                                            let result = crate::subscriptions::fetch_with_fallback(
+                                                &source,
+                                                fallback.as_deref(),
+                                            )
+                                            .await
+                                            .map_err(|error| error.to_string());
                                             let _ = tx.send(CoreEvent::ProfileImported {
                                                 request,
                                                 result,

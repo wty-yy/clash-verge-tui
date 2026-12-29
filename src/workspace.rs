@@ -179,6 +179,40 @@ pub fn initialize(dir: &Path) -> Result<WorkspaceSnapshot> {
     Ok(snapshot)
 }
 
+/// Resolve the active local mixed-proxy URL for proxy-fallback downloads when
+/// direct connections fail.
+pub fn local_proxy_url(
+    context: &WorkspaceContext,
+    snapshot: Option<&WorkspaceSnapshot>,
+) -> Option<String> {
+    let loaded;
+    let overrides = match snapshot {
+        Some(snapshot) => Some(&snapshot.state.overrides),
+        None => {
+            loaded = load(&context.dir).ok();
+            loaded.as_ref().map(|snapshot| &snapshot.state.overrides)
+        }
+    };
+    let port = overrides
+        .and_then(|o| o.get(Value::from("mixed-port")).and_then(Value::as_u64))
+        .map(|p| p as u16)
+        .unwrap_or(context.port);
+    if port == 0 {
+        return None;
+    }
+    let bind = overrides
+        .and_then(|o| o.get(Value::from("bind-address")).and_then(Value::as_str))
+        .map(str::trim)
+        .filter(|b| !b.is_empty() && !matches!(*b, "*" | "0.0.0.0" | "::"))
+        .unwrap_or("127.0.0.1");
+    let host = if bind.contains(':') && !bind.starts_with('[') {
+        format!("[{bind}]")
+    } else {
+        bind.to_owned()
+    };
+    Some(format!("http://{host}:{port}"))
+}
+
 /// Persist a startup-resolved listener port so later status checks agree with
 /// the running core. Only used when the configured port was unavailable.
 pub fn save_startup_port(dir: &Path, port: u16, controller_addr: Option<&str>) -> Result<()> {
@@ -704,10 +738,12 @@ pub async fn execute(
                     user_info: None,
                 }
             } else {
-                subscriptions::download(
+                let fallback = local_proxy_url(context, Some(&snapshot));
+                subscriptions::download_with_fallback(
                     &Source { name, url, proxy },
                     &context.dir.join("profiles"),
                     id,
+                    fallback.as_deref(),
                 )
                 .await?
             };
@@ -767,7 +803,8 @@ pub async fn execute(
                 .get(&old_key)
                 .cloned()
                 .unwrap_or_default();
-            let new = subscriptions::download(
+            let fallback = local_proxy_url(context, Some(&snapshot));
+            let new = subscriptions::download_with_fallback(
                 &Source {
                     name: p.name.clone(),
                     url: p.url.clone(),
@@ -775,6 +812,7 @@ pub async fn execute(
                 },
                 &context.dir.join("profiles"),
                 next_file_id(&context.dir.join("profiles")),
+                fallback.as_deref(),
             )
             .await?;
             draft.0 = Some(new.file.clone());

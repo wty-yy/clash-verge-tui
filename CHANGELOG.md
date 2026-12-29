@@ -4,6 +4,11 @@
 
 See the [feature mapping](docs/FEATURES.md) for planned work.
 
+## v1.8.4 · 2026-12-29
+
+1. Fix disabling GNOME system proxy when no `system-proxy-backup.json` exists or the prior backup already pointed to the local proxy port: `SystemProxy::disable()` restores owned backups first and explicitly sets `org.gnome.system.proxy mode` to `none` whenever GNOME still points at the client's own proxy, while preserving pre-existing external proxies and syncing live toggle state in Settings
+2. Default subscription imports/refreshes, application update checks/downloads, and source-build core downloads to direct (`no_proxy`) first, falling back automatically to the running local Mihomo mixed proxy and distinct environment proxies only when direct access fails (preserving explicit per-profile proxy overrides)
+
 ## v1.8.3 · 2026-12-16
 
 1. Update pinned Mihomo core to `v1.19.35` with verified `x86_64` and `aarch64` archive and binary SHA-256 checksums

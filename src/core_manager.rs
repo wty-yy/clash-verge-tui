@@ -272,34 +272,50 @@ async fn download(destination: &Path) -> Result<()> {
     let asset = asset()?;
     eprintln!("Installing mihomo v{MIHOMO_VERSION} ({})…", asset.arch);
     let mut last = None;
-    // The mirror keeps working when GitHub is unreachable; both sources are
-    // pinned by the same archive and binary SHA-256.
-    for url in [
+    let urls = [
         crate::sources::core_url(MIHOMO_VERSION, asset.name),
         crate::sources::core_github_url(MIHOMO_VERSION, asset.name),
-    ] {
-        match download_from(&url, asset, destination).await {
-            Ok(()) => return Ok(()),
-            Err(error) => last = Some(error),
+    ];
+    // Try direct first (ignoring stale/broken proxy env vars) across mirror and
+    // GitHub; only fall back to environment proxy if direct fails.
+    for route in crate::network::direct_then_proxy_routes(None) {
+        for url in &urls {
+            match download_from(url, &route, asset, destination).await {
+                Ok(()) => return Ok(()),
+                Err(error) => {
+                    if route == crate::network::ProxyRoute::Direct || last.is_none() {
+                        last = Some(error);
+                    }
+                }
+            }
         }
     }
     Err(last.unwrap_or_else(|| anyhow!("mihomo 下载失败")))
 }
 
-async fn download_from(url: &str, asset: Asset, destination: &Path) -> Result<()> {
-    let response = reqwest::Client::builder()
-        .connect_timeout(Duration::from_secs(10))
-        .timeout(Duration::from_secs(120))
-        .redirect(reqwest::redirect::Policy::limited(5))
-        .build()?
-        .get(url)
-        .header(
-            "User-Agent",
-            concat!("clash-verge-tui/", env!("CARGO_PKG_VERSION")),
-        )
-        .send()
-        .await
-        .map_err(|error| anyhow!("mihomo 下载失败：{}", error.without_url()))?;
+async fn download_from(
+    url: &str,
+    route: &crate::network::ProxyRoute,
+    asset: Asset,
+    destination: &Path,
+) -> Result<()> {
+    let response = crate::network::apply_proxy_route(
+        reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(10))
+            .timeout(Duration::from_secs(120))
+            .redirect(reqwest::redirect::Policy::limited(5)),
+        route,
+        "内核下载代理地址无效",
+    )?
+    .build()?
+    .get(url)
+    .header(
+        "User-Agent",
+        concat!("clash-verge-tui/", env!("CARGO_PKG_VERSION")),
+    )
+    .send()
+    .await
+    .map_err(|error| anyhow!("mihomo 下载失败：{}", error.without_url()))?;
     if !response.status().is_success() {
         bail!("mihomo 下载失败：HTTP {}", response.status().as_u16());
     }

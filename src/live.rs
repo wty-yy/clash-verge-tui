@@ -562,6 +562,11 @@ impl App {
                 if live.system_proxy_status == status {
                     return false;
                 }
+                if matches!(status.as_str(), "开启" | "关闭") {
+                    self.state
+                        .settings
+                        .insert("system_proxy".into(), status.clone());
+                }
                 live.system_proxy_status = status;
                 true
             }

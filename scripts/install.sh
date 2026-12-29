@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-release_version="v1.8.3"
+release_version="v1.8.4"
 source="github"
 github_proxy="${CLASH_VERGE_TUI_GITHUB_PROXY:-https://clash-verge-tui.wty-yy.top}"
 repository="${CLASH_VERGE_TUI_REPOSITORY:-https://github.com/wty-yy/clash-verge-tui}"
